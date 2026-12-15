@@ -1,0 +1,51 @@
+# 工具安装包。仅改写本项目使用的发布路径，保留 mise 的签名和校验流程。
+[settings]
+node.mirror_url = "https://npmmirror.com/mirrors/node/"
+
+[settings.url_replacements]
+"https://github.com/pnpm/pnpm/releases/download/" = "https://mirrors.sjtug.sjtu.edu.cn/github-release/pnpm/pnpm/releases/download/"
+"https://github.com/astral-sh/python-build-standalone/releases/download/" = "https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standalone/"
+"https://static.rust-lang.org/rustup/" = "https://rsproxy.cn/rustup/"
+
+# 工具自身发出的请求不经过 mise 的 URL 改写。Cargo 依赖源见 .cargo/config.toml。
+[env]
+PNPM_CONFIG_REGISTRY = "https://registry.npmmirror.com/"
+RUSTUP_DIST_SERVER = "https://rsproxy.cn"
+RUSTUP_UPDATE_ROOT = "https://rsproxy.cn/rustup"
+PIP_INDEX_URL = "https://pypi.tuna.tsinghua.edu.cn/simple/"
+UV_DEFAULT_INDEX = "https://pypi.tuna.tsinghua.edu.cn/simple/"
+
+[tools]
+node = "22.23.1"
+pnpm = "12.29.0"
+python = "3.12.13"
+rust = "1.100.1"
+
+[tasks.setup]
+description = "Install locked frontend dependencies"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.dev]
+description = "Launch the Tauri desktop app with hot reload"
+run = "pnpm run tauri dev"
+
+[tasks.web]
+description = "Preview the frontend in a browser"
+run = "pnpm run dev"
+
+[tasks.fmt]
+run = "cargo fmt --all"
+
+[tasks.check]
+run = [
+  "pnpm run check",
+  "cargo fmt --all -- --check",
+  "cargo clippy --workspace --all-targets --locked -- -D warnings",
+]
+
+[tasks.test]
+run = "cargo test --workspace --locked"
+
+[tasks.build]
+description = "Build the release executable without packaging"
+run = "pnpm run tauri build --no-bundle"

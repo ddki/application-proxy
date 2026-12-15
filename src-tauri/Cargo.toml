@@ -1,0 +1,16 @@
+[package]
+name = "application-proxy"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+proxy-core = { path = "../crates/proxy-core" }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = [] }
+
+[lints]
+workspace = true
