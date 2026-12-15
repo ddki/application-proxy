@@ -87,6 +87,8 @@ mise run dev
 
 仓库已通过 Spec Kit 1.5.0 初始化，包含 Codex 技能和 Python 脚本。新检出后直接打开项目即可，无需再次运行 `specify init`。项目约定见 [章程](.specify/memory/constitution.md) 和 [协作指南](AGENTS.md)。
 
+仓库内置 [Ponytail v5.4.0](https://github.com/DietrichGebert/ponytail/tree/4b36f09c2754e7663f93afe1ee8b79b684e59356/skills/ponytail) 的[核心技能](.agents/skills/ponytail/SKILL.md)。Spec Kit 在规划、拆分任务和实现时按章程第六条默认采用 `full` 模式，优先复用现有实现并保留完整验收。也可以在 Codex 中单独输入 `$ponytail` 并附上任务。
+
 新增功能时，在 Codex 中依次使用 `$speckit-specify`、`$speckit-plan`、`$speckit-tasks`、`$speckit-implement`。需求不清时可在规划前使用 `$speckit-clarify`。参照初始化的 [规格](specs/001-desktop-bootstrap/spec.md)、[实施计划](specs/001-desktop-bootstrap/plan.md) 和 [任务](specs/001-desktop-bootstrap/tasks.md)。
 
 `.specify/feature.json` 是本地功能指针，由 Spec Kit 创建。如需检查已有规格，将环境变量 `SPECIFY_FEATURE_DIRECTORY` 设置为对应目录（例如 `specs/001-desktop-bootstrap`），或直接在 Spec Kit 创建功能后运行以下命令。
