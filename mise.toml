@@ -46,6 +46,18 @@ run = [
 [tasks.test]
 run = "cargo test --workspace --locked"
 
+[tasks.test-ui]
+description = "Render local configuration and preview components"
+run = "pnpm exec node --test tests/config-ui.test.mjs"
+
+[tasks.test-fixtures]
+description = "Calibrate local test applications using loopback only"
+run = "python -B tests/fixtures/baseline.py"
+
+[tasks.test-linux]
+description = "Run portable Rust and loopback tests in isolated Podman containers"
+run = "python -B tests/fixtures/linux.py"
+
 [tasks.build]
 description = "Build the release executable without packaging"
 run = "pnpm run tauri build --no-bundle"

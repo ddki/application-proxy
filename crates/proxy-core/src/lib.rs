@@ -1,5 +1,13 @@
 //! Platform-neutral logic for Application Proxy. Keep this crate independent of Tauri.
 
+pub mod changes;
+pub mod failure;
+pub mod identity;
+pub mod matching;
+pub mod model;
+pub mod outcome;
+pub mod upstream;
+
 /// Returns a display name while preserving unknown OS identifiers.
 pub fn platform_name(os: &str) -> &str {
     match os {

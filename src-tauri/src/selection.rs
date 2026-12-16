@@ -1,0 +1,203 @@
+use crate::storage::Problem;
+use proxy_core::identity::Application;
+use serde::Serialize;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Selection {
+    pub selection_id: String,
+    pub app: Application,
+}
+
+impl Selection {
+    pub fn recheck(&self) -> Result<Application, Problem> {
+        let current = Self::new(Path::new(&self.app.location))?;
+        if current.app != self.app {
+            return Err(Problem::InvalidSelection);
+        }
+        Ok(current.app)
+    }
+
+    pub fn new(path: &Path) -> Result<Self, Problem> {
+        let path = dunce::canonicalize(path).map_err(|_| Problem::InvalidSelection)?;
+        #[cfg(target_os = "macos")]
+        let path = if path.is_dir() && path.extension().is_some_and(|ext| ext == "app") {
+            let info = plist::Value::from_file(path.join("Contents/Info.plist"))
+                .map_err(|_| Problem::InvalidSelection)?;
+            let name = info
+                .as_dictionary()
+                .and_then(|d| d.get("CFBundleExecutable"))
+                .and_then(|n| n.as_string())
+                .filter(|n| Path::new(n).file_name().and_then(|s| s.to_str()) == Some(*n))
+                .ok_or(Problem::InvalidSelection)?;
+            let executable = dunce::canonicalize(path.join("Contents/MacOS").join(name))
+                .map_err(|_| Problem::InvalidSelection)?;
+            if !executable.starts_with(&path) {
+                return Err(Problem::InvalidSelection);
+            }
+            executable
+        } else {
+            path
+        };
+        let metadata = path.metadata().map_err(|_| Problem::InvalidSelection)?;
+        if !metadata.is_file() {
+            return Err(Problem::InvalidSelection);
+        }
+        #[cfg(windows)]
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        {
+            return Err(Problem::InvalidSelection);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o111 == 0 {
+                return Err(Problem::InvalidSelection);
+            }
+        }
+        Ok(Self {
+            selection_id: uuid::Uuid::new_v4().to_string(),
+            app: Application::from_path(&path)?,
+        })
+    }
+}
+
+#[cfg(windows)]
+const PICKER: &str = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.Application]::EnableVisualStyles()
+$dialog = New-Object System.Windows.Forms.OpenFileDialog
+try {
+    $dialog.Filter = 'Applications (*.exe)|*.exe'
+    $dialog.Multiselect = $env:APP_PROXY_MULTI -eq '1'
+    $dialog.DereferenceLinks = $false
+    $files = @()
+    if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+        $files = @($dialog.FileNames)
+    }
+    $json = ConvertTo-Json -InputObject $files -Compress
+    $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+    [Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)
+} finally {
+    $dialog.Dispose()
+}
+"#;
+
+#[cfg(windows)]
+pub fn powershell(script: &str) -> Result<Command, Problem> {
+    use std::os::windows::process::CommandExt;
+    let system = std::env::var_os("SystemRoot").ok_or(Problem::PickerUnavailable)?;
+    let mut command =
+        Command::new(PathBuf::from(system).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
+    command
+        .creation_flags(0x08000000) // CREATE_NO_WINDOW for the console, not the picker
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-STA",
+            "-Command",
+            script,
+        ]);
+    Ok(command)
+}
+
+#[cfg(windows)]
+fn dialog(multiple: bool) -> Result<Command, Problem> {
+    let mut command = powershell(PICKER)?;
+    command.env("APP_PROXY_MULTI", if multiple { "1" } else { "0" });
+    Ok(command)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn native_picker_encodes_cancel_and_multiple_unicode_names() {
+    // Exercise the actual dialog setup and pipe encoding without opening an interactive window.
+    for (multiple, names) in [(false, vec![]), (true, vec!["a file.exe", "助手.exe"])] {
+        let script=PICKER.replace("$dialog.ShowDialog()", "([System.Windows.Forms.DialogResult]::Cancel)")
+            .replace("$json = ConvertTo-Json", "if ($dialog.Multiselect) { $files = @('a file.exe','助手.exe') }; $json = ConvertTo-Json");
+        let out = powershell(&script)
+            .unwrap()
+            .env("APP_PROXY_MULTI", if multiple { "1" } else { "0" })
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Vec<String>>(&out.stdout).unwrap(),
+            names
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn dialog(multiple: bool) -> Result<Command, Problem> {
+    let mut command = Command::new("/usr/bin/osascript");
+    command.args([
+        "-l",
+        "JavaScript",
+        "-e",
+        r#"
+function run(argv) {
+    const ui = Application.currentApplication()
+    ui.includeStandardAdditions = true
+    const multiple = argv[0] === "1"
+    try {
+        const paths = ui.chooseFile({multipleSelectionsAllowed: multiple})
+        return JSON.stringify((multiple ? paths : [paths]).map(p => p.toString()))
+    } catch (e) {
+        if (e.errorNumber === -128) return "[]"
+        throw e
+    }
+}"#,
+        if multiple { "1" } else { "0" },
+    ]);
+    Ok(command)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub fn pick(multiple: bool) -> Result<Vec<PathBuf>, Problem> {
+    let output = dialog(multiple)?
+        .output()
+        .map_err(|_| Problem::PickerUnavailable)?;
+    if !output.status.success() {
+        return Err(Problem::PickerUnavailable);
+    }
+    serde_json::from_slice(&output.stdout).map_err(|_| Problem::PickerUnavailable)
+}
+
+#[cfg(target_os = "linux")]
+pub fn pick(multiple: bool) -> Result<Vec<PathBuf>, Problem> {
+    let separator = uuid::Uuid::new_v4().to_string();
+    let mut command = Command::new("/usr/bin/zenity");
+    command.arg("--file-selection");
+    if multiple {
+        command
+            .arg("--multiple")
+            .arg(format!("--separator={separator}"));
+    }
+    let output = command.output().map_err(|_| Problem::PickerUnavailable)?;
+    if output.status.code() == Some(1) {
+        return Ok(vec![]);
+    }
+    if !output.status.success() {
+        return Err(Problem::PickerUnavailable);
+    }
+    let raw = std::str::from_utf8(&output.stdout).map_err(|_| Problem::InvalidSelection)?;
+    Ok(raw
+        .strip_suffix('\n')
+        .unwrap_or(raw)
+        .split(&separator)
+        .map(PathBuf::from)
+        .collect())
+}

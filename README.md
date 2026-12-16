@@ -1,6 +1,10 @@
 # Application Proxy
 
-基于 Tauri 2 的跨平台桌面应用骨架。当前版本支持查看运行信息和切换明暗主题，尚未实现代理转发、应用规则或系统代理设置。
+基于 Tauri 2 的桌面应用。当前版本可以在本机保存 HTTP、SOCKS5 代理和按应用配置的规则。**规则尚不能启用，所有应用仍按原来的网络设置联网。** 故障时阻止连接的选项也尚未提供实际保护。
+
+在桌面端添加代理后，打开「添加规则」，点击「选择应用」多选程序，也可以同时拖入多个程序。核对完整路径，移除不需要的项，选择代理和故障策略后保存。每个应用各有一条可独立编辑的规则。已有规则会提示并跳过，保存时有文件失效则整批不写入。
+
+Windows 文件选择使用系统 Windows PowerShell 和 Windows Forms，macOS 使用系统选择面板，Linux 使用 Zenity。选择器不可用时可从文件管理器批量拖入。关闭窗口或点击右上角退出按钮需要确认。需要认证时目前只记录账号，不接收密码。浏览器预览不读写本机配置。详见[验证记录](specs/002-per-app-proxy/validation.md)。
 
 ## 启动
 
@@ -15,7 +19,7 @@ mise run setup
 mise run dev
 ```
 
-首次编译会下载 Rust 依赖。看到“桌面端已就绪”后，点击“运行信息”核对应用版本、平台和架构。修改前端源码后，Vite 会热更新页面。开发服务器固定使用 `127.0.0.1:1420`，不要同时运行 `dev` 和 `web`。
+首次编译会下载 Rust 依赖。窗口打开后，点击“运行信息”核对应用版本、平台和架构。修改前端源码后，Vite 会热更新页面。开发服务器固定使用 `127.0.0.1:1420`，不要同时运行 `dev` 和 `web`。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -25,9 +29,24 @@ mise run dev
 | `mise run fmt` | 格式化 Rust 代码 |
 | `mise run check` | 检查 TypeScript、Rust 格式和 Clippy 警告 |
 | `mise run test` | 执行 Rust 工作区测试 |
+| `mise run test-ui` | 检查预览、配置表单、状态刷新与超时 |
+| `mise run test-fixtures` | 在 IPv4 和 IPv6 回环地址校验测试程序及子进程的 TCP 和 UDP 收发 |
+| `mise run test-linux` | 用 Podman 离线验证 Linux 核心、配置、回环收发和系统 DNS 基线 |
 | `mise run build` | 生成当前平台的发布版可执行文件，不生成安装包 |
 
 默认构建目录为 `target/release/`。设置了 `CARGO_TARGET_DIR` 时，使用该目录的 `release/` 子目录。分发前请确认 `src-tauri/tauri.conf.json` 中的应用标识及签名配置。
+
+## Linux 容器测试
+
+需要本机 Podman 正常运行，Cargo 缓存中有锁定版本的 Linux 依赖。先准备项目指定 Rust 版本与 Python 3.12 的镜像，再运行测试。
+
+```sh
+podman pull docker.io/library/rust:1.100.1-slim-bookworm
+podman pull docker.io/library/python:3.12-slim-bookworm
+mise run test-linux
+```
+
+测试只编译核心和不依赖 Tauri 的配置模块。临时容器禁用外网，不发布端口。仅 DNS 测试容器增加绑定低端口的权限，在自身回环地址监听 53 端口。测试临时使用独立的解析配置，不改宿主机设置。结果不覆盖桌面窗口、按应用接管或签名安装。详见[平台验收条件](native/acceptance.md)。
 
 ## 国内镜像
 

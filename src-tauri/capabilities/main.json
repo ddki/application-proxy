@@ -1,7 +1,18 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Main window with no extra plugin permissions",
+  "description": "本地主窗口可管理离线配置并接收原生文件拖放通知",
   "windows": ["main"],
-  "permissions": []
+  "permissions": [
+    "allow-runtime-info",
+    "allow-request-exit",
+    "allow-proxy-snapshot",
+    "allow-pick-application",
+    "allow-save-proxy",
+    "allow-save-rule",
+    "allow-delete-rule",
+    "allow-delete-proxy",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
 }

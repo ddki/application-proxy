@@ -1,18 +1,13 @@
 import { useEffect, useState } from "react"
-import { Info, Moon, RefreshCw, Sun } from "lucide-react"
+import { Info, LogOut, Moon, RefreshCw, Sun } from "lucide-react"
+import { Workspace } from "@/components/Workspace"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
-  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog"
+import { onExitRequest, requestExit } from "@/lib/proxy"
 import { readRuntime, type Runtime } from "@/lib/runtime"
-
-const messages = {
-  loading: ["正在连接桌面端", "正在读取本机运行信息…"],
-  ready: ["桌面端已就绪", "尚未启用代理，应用流量仍按系统设置连接。"],
-  preview: ["浏览器预览", "当前仅显示界面。请在桌面端查看本机运行信息。"],
-  error: ["无法连接桌面端", "读取运行信息失败，请重试。"],
-}
 
 function RuntimeDialog({ runtime }: { runtime: Runtime }) {
   const details = runtime.state === "ready"
@@ -21,9 +16,8 @@ function RuntimeDialog({ runtime }: { runtime: Runtime }) {
 
   return (
     <Dialog>
-      <DialogTrigger render={<Button size="lg" />}>
-        <Info data-icon="inline-start" />
-        运行信息
+      <DialogTrigger render={<Button size="icon" variant="ghost" aria-label="运行信息" />}>
+        <Info />
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
@@ -43,10 +37,58 @@ function RuntimeDialog({ runtime }: { runtime: Runtime }) {
   )
 }
 
+function ExitControl({ ready }: { ready: boolean }) {
+  const [token, setToken] = useState("")
+  const [error, setError] = useState(false)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let active = true
+    const registration = onExitRequest(next => {
+      if (!active) return
+      requestExit("shown", next).then(() => {
+        if (active) { setError(false); setToken(next) }
+      }, () => { if (active) setError(true) })
+    })
+    registration.catch(() => { if (active) setError(true) })
+    return () => {
+      active = false
+      void registration.then(stop => stop()).catch(() => {})
+    }
+  }, [])
+
+  async function respond(action: "confirm" | "cancel") {
+    if (busy || !token) return
+    setBusy(true)
+    try {
+      await requestExit(action, token)
+      setToken("")
+    } catch { setError(true) }
+    finally { setBusy(false) }
+  }
+
+  return <>
+    {ready && <Button variant="ghost" size="icon" aria-label="退出" title="退出"
+      onClick={() => requestExit("request").catch(() => setError(true))}><LogOut /></Button>}
+    {error && !token && <span role="alert" className="text-xs text-destructive">请尝试关闭窗口</span>}
+    <Dialog open={!!token} onOpenChange={open => { if (!open) void respond("cancel") }}>
+      <DialogContent showCloseButton={!busy}>
+        <DialogHeader>
+          <DialogTitle>退出 Application Proxy？</DialogTitle>
+          <DialogDescription>已保存的代理和规则会保留，未保存的修改将丢失。当前没有启用的规则或正在转发的连接。</DialogDescription>
+        </DialogHeader>
+        {error && <p role="alert" className="text-sm text-destructive">未能完成退出，请重试。</p>}
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={() => respond("cancel")}>取消</Button>
+          <Button disabled={busy} onClick={() => respond("confirm")}>确认退出</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </>
+}
+
 export function App() {
   const [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches)
   const [runtime, setRuntime] = useState<Runtime>({ state: "loading" })
-  const [title, description] = messages[runtime.state]
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark)
@@ -63,45 +105,28 @@ export function App() {
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <header className="flex items-center gap-3 px-6 py-4">
-        <img src="/app-icon.svg" alt="" className="size-8" />
-        <span className="font-semibold tracking-tight">Application Proxy</span>
-        {runtime.state === "ready" && <Badge variant="secondary">v{runtime.info.version}</Badge>}
-        <Button
-          className="ml-auto" variant="outline" size="icon"
-          aria-label={dark ? "切换浅色主题" : "切换深色主题"}
-          onClick={() => setDark(!dark)}
-        >
-          {dark ? <Sun /> : <Moon />}
-        </Button>
+      <header className="border-b bg-card">
+        <div className="mx-auto flex h-16 max-w-5xl items-center gap-2 px-5 sm:px-9">
+          <img src="/app-icon.svg" alt="" className="mr-1 size-8" />
+          <span className="font-semibold tracking-tight">Application Proxy</span>
+          {runtime.state === "ready" && <Badge variant="secondary">v{runtime.info.version}</Badge>}
+          <div className="ml-auto flex items-center gap-1">
+            <RuntimeDialog runtime={runtime} />
+            <Button variant="ghost" size="icon" aria-label={dark ? "切换浅色主题" : "切换深色主题"} onClick={() => setDark(!dark)}>
+              {dark ? <Sun /> : <Moon />}
+            </Button>
+            {runtime.state !== "preview" && <ExitControl ready={runtime.state === "ready"} />}
+          </div>
+        </div>
       </header>
-      <main className="flex flex-1 flex-col items-center justify-center gap-6 px-6 pb-16 text-center">
-        <div className="network-art grid w-full max-w-lg place-items-center" aria-hidden="true">
-          <svg className="col-start-1 row-start-1 w-full text-primary" viewBox="0 0 480 128" fill="none">
-            <g stroke="currentColor" strokeOpacity=".35" strokeWidth="1.5">
-              <path d="M50 28h76c40 0 32 36 76 36h76c44 0 36-36 76-36h76M50 100h76c40 0 32-36 76-36h76c44 0 36 36 76 36h76" />
-              <path d="M25 64h430" strokeDasharray="3 6" />
-            </g>
-            {[50, 430].map(x => (
-              <g key={x} fill="currentColor">
-                <circle cx={x} cy="28" r="4" />
-                <circle cx={x} cy="100" r="4" />
-                <circle cx={x < 240 ? 95 : 385} cy="64" r="3" />
-              </g>
-            ))}
-          </svg>
-          <img src="/app-icon.svg" alt="" className="col-start-1 row-start-1 size-20 rounded-[25%] shadow-xl shadow-primary/20 ring-8 ring-background" />
-        </div>
-        <div role="status" className="flex flex-col gap-2">
-          <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
-          <p className="text-sm text-muted-foreground">{description}</p>
-        </div>
-        {runtime.state === "error" ? (
-          <Button onClick={() => setRuntime({ state: "loading" })}>
-            <RefreshCw data-icon="inline-start" />重试
-          </Button>
-        ) : runtime.state !== "loading" && <RuntimeDialog runtime={runtime} />}
-      </main>
+      {runtime.state === "ready" || runtime.state === "preview" ?
+        <Workspace preview={runtime.state === "preview"} /> :
+        <main className="m-auto grid justify-items-center gap-4 p-8">
+          <p role="status">{runtime.state === "error" ? "无法连接桌面端，请重试。" : "正在读取本机运行信息…"}</p>
+          {runtime.state === "error" && <Button onClick={() => setRuntime({ state: "loading" })}>
+            <RefreshCw />重试
+          </Button>}
+        </main>}
     </div>
   )
 }

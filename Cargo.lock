@@ -42,10 +42,14 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 name = "application-proxy"
 version = "0.1.0"
 dependencies = [
+ "dunce",
+ "plist",
  "proxy-core",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
+ "uuid",
 ]
 
 [[package]]
@@ -2138,6 +2142,9 @@ dependencies = [
 [[package]]
 name = "proxy-core"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "quick-xml"

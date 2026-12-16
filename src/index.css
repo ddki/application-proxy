@@ -128,6 +128,43 @@
     @apply font-sans;
     }
 }
-.network-art {
-  background: radial-gradient(ellipse, color-mix(in oklch, var(--primary) 9%, transparent), transparent 68%);
+.field {
+  @apply grid min-w-0 gap-1.5 font-medium;
+}
+.field input, .field select {
+  @apply h-10 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-sm font-normal outline-none focus:border-primary focus:ring-2 focus:ring-primary/20;
+}
+.choice {
+  @apply flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 has-checked:border-primary/50 has-checked:bg-primary/5;
+}
+input[type="radio"], input[type="checkbox"] { accent-color: var(--primary); }
+.dark { color-scheme: dark; }
+.tile {
+  @apply grid size-10 shrink-0 place-items-center rounded-xl border bg-muted/60 text-muted-foreground;
+}
+.tile svg { @apply size-5; }
+.route-art {
+  @apply relative flex items-center justify-center;
+}
+.route-art::before {
+  content: "";
+  position: absolute;
+  inset: -38px -62px;
+  background: radial-gradient(circle, color-mix(in oklch, var(--primary) 27%, transparent) 1px, transparent 1.4px) center / 13px 13px;
+  mask-image: radial-gradient(ellipse, #000, transparent 70%);
+}
+.endpoint {
+  @apply relative grid size-12 place-items-center rounded-2xl border bg-card text-muted-foreground shadow-sm;
+}
+.endpoint.hub {
+  @apply size-16 rounded-[20px] border-white/15 text-white shadow-lg shadow-blue-500/20;
+  background: linear-gradient(145deg, #528dfd, #3444d7);
+}
+.hub svg { @apply size-8; }
+.dotted-path {
+  @apply relative w-12 border-t-2 border-dotted border-primary/50;
+}
+.dotted-path::before {
+  content: "";
+  @apply absolute -top-1 left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-primary;
 }

@@ -16,8 +16,7 @@ export async function readRuntime(): Promise<Runtime> {
   try {
     const info = await invoke<RuntimeInfo>("runtime_info")
     return { state: "ready", info }
-  } catch (error) {
-    console.error("runtime_info failed", error)
+  } catch {
     return { state: "error" }
   }
 }
