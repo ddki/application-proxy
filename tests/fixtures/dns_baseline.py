@@ -25,10 +25,10 @@ def question(packet):
     return b".".join(labels).decode("ascii"), qtype, packet[12:index + 5]
 
 
-def reply(packet, qtype, query):
+def reply(packet, qtype, query, ttl=0):
     data = socket.inet_pton(socket.AF_INET, "127.0.0.7") if qtype == 1 else socket.inet_pton(socket.AF_INET6, "::1")
     return (packet[:2] + struct.pack("!HHHHH", 0x8180, 1, 1, 0, 0) + query
-            + struct.pack("!HHHIH", 0xC00C, qtype, 1, 0, len(data)) + data)
+            + struct.pack("!HHHIH", 0xC00C, qtype, 1, ttl, len(data)) + data)
 
 
 def check_round(sock, pool, actors, names):

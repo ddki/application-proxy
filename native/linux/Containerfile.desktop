@@ -1,0 +1,28 @@
+# Build tools and a private virtual display for an unmodified Linux desktop build.
+FROM docker.io/library/python:3.12-slim-bookworm AS python
+FROM docker.io/library/rust:1.100.1-slim-bookworm
+COPY --from=python /usr/local/ /usr/local/
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources && \
+    apt-get -o Acquire::Retries=2 update && \
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=2 install -y --no-install-recommends \
+    build-essential curl pkg-config libssl-dev libwebkit2gtk-4.1-dev libxdo-dev \
+    libayatana-appindicator3-dev librsvg2-dev dbus-x11 gnome-keyring zenity \
+    xvfb xauth fonts-noto-cjk at-spi2-core python3-pyatspi xdotool && \
+    apt-get clean
+RUN rustup component add clippy rustfmt
+RUN curl -fsSL --retry 3 https://github.com/jdx/mise/releases/download/v2026.10.21/mise-v2026.10.21-linux-x64.tar.gz -o /tmp/mise.tgz && \
+    echo 'f56cc56b462eaae60aa7a33dffd24f641847b52e098b69e4a5064c4b8bbe03cb  /tmp/mise.tgz' | sha256sum -c - && \
+    tar -xzf /tmp/mise.tgz -C /usr/local/bin --strip-components=2 mise/bin/mise
+RUN curl -fsSL --retry 3 https://nodejs.org/dist/v22.23.1/node-v22.23.1-linux-x64.tar.gz -o /tmp/node.tgz && \
+    echo '7a8cb04b4a1df4eaf432125324b81b29a088e73570a23259a8de1c65d07fc129  /tmp/node.tgz' | sha256sum -c - && \
+    tar -xzf /tmp/node.tgz -C /usr/local/bin --strip-components=2 node-v22.23.1-linux-x64/bin/node
+RUN curl -fsSL --retry 3 https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.29.0.tgz -o /tmp/pnpm.tgz && \
+    test "$(openssl dgst -sha512 -binary /tmp/pnpm.tgz | openssl base64 -A)" = 'mDruKCmsGUqjfdPn8UuE8f/AyzOnM4jOOcV+biMlUwTZ2JnmZJ2z0Jn0aszNxaMiBR7np8qKvUq+hp+zHYbTQQ==' && \
+    mkdir /opt/pnpm && tar -xzf /tmp/pnpm.tgz -C /opt/pnpm --strip-components=1 && \
+    install -m 755 "$(find /opt/pnpm -type f -size +1M)" /usr/local/bin/pnpm && \
+    useradd -m desktop
+USER desktop
+ENV HOME=/home/desktop CARGO_HOME=/home/desktop/.cargo MISE_AUTO_INSTALL=false
+WORKDIR /home/desktop
+RUN mise --version && rustc --version && cargo clippy --version && cargo fmt --version && \
+    node --version && pnpm --version && python --version && pkg-config --modversion webkit2gtk-4.1

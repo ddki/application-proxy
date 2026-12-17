@@ -26,6 +26,9 @@ impl<'a> Active<'a> {
     pub fn resolve(&self, process: &Process) -> Route<'a> {
         let mut current = process;
         loop {
+            if !current.is_identified() {
+                return Route::Unknown;
+            }
             if let Some(rule) = self.0.get(current.app_key()) {
                 return if current.id() == process.id() {
                     Route::Own(rule)

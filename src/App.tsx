@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog"
-import { onExitRequest, requestExit } from "@/lib/proxy"
+import { onExitProgress, onExitRequest, requestExit } from "@/lib/proxy"
 import { readRuntime, type Runtime } from "@/lib/runtime"
 
 function RuntimeDialog({ runtime }: { runtime: Runtime }) {
@@ -39,20 +39,33 @@ function RuntimeDialog({ runtime }: { runtime: Runtime }) {
 
 function ExitControl({ ready }: { ready: boolean }) {
   const [token, setToken] = useState("")
+  const [affected, setAffected] = useState<string[]>([])
+  const [remaining, setRemaining] = useState<number>()
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     let active = true
     const registration = onExitRequest(next => {
       if (!active) return
-      requestExit("shown", next).then(() => {
-        if (active) { setError(false); setToken(next) }
+      requestExit("shown", next.token).then(() => {
+        if (active) { setError(false); setToken(next.token); setAffected(next.affected) }
       }, () => { if (active) setError(true) })
     })
-    registration.catch(() => { if (active) setError(true) })
+    const progress = onExitProgress(seconds => {
+      if (active) {
+        setToken("")
+        setError(false)
+        setRemaining(seconds)
+      }
+    })
+    for (const subscription of [registration, progress]) {
+      subscription.catch(() => { if (active) setError(true) })
+    }
     return () => {
       active = false
-      void registration.then(stop => stop()).catch(() => {})
+      for (const subscription of [registration, progress]) {
+        void subscription.then(stop => stop()).catch(() => {})
+      }
     }
   }, [])
 
@@ -66,15 +79,44 @@ function ExitControl({ ready }: { ready: boolean }) {
     finally { setBusy(false) }
   }
 
+  const affectedList = affected.length > 0 && <ul className="max-h-32 space-y-1 overflow-y-auto text-xs" aria-label="受影响应用">
+    {affected.map(path => <li key={path} className="break-all">{path}</li>)}
+  </ul>
+  async function requestOrRetryExit() {
+    if (busy) return
+    setBusy(true)
+    setError(false)
+    try { await requestExit("request") }
+    catch { setError(true) }
+    finally { setBusy(false) }
+  }
+
   return <>
     {ready && <Button variant="ghost" size="icon" aria-label="退出" title="退出"
-      onClick={() => requestExit("request").catch(() => setError(true))}><LogOut /></Button>}
-    {error && !token && <span role="alert" className="text-xs text-destructive">请尝试关闭窗口</span>}
-    <Dialog open={!!token} onOpenChange={open => { if (!open) void respond("cancel") }}>
+      disabled={busy} onClick={requestOrRetryExit}><LogOut /></Button>}
+    {error && !token && remaining === undefined && <span role="alert" className="text-xs text-destructive">请尝试关闭窗口</span>}
+    {remaining !== undefined && <Dialog open>
+      <DialogContent showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>{remaining ? "正在结束转发" : "未能确认清理完成"}</DialogTitle>
+          <DialogDescription>{remaining
+            ? "已停止接管新连接。剩余连接将在 " + remaining + " 秒内关闭，下载可能中断。"
+            : "可能仍有规则或连接未释放。应用可能直接联网，请重试清理。"}</DialogDescription>
+          {affectedList}
+        </DialogHeader>
+        {error && <p role="alert" className="text-sm text-destructive">未能重试清理，请再次尝试或关闭窗口重试。</p>}
+        {remaining === 0 && <DialogFooter>
+          <Button disabled={busy} onClick={requestOrRetryExit}>重试清理</Button>
+        </DialogFooter>}
+      </DialogContent>
+    </Dialog>}
+    {remaining === undefined && <Dialog open={!!token} onOpenChange={open => { if (!open) void respond("cancel") }}>
       <DialogContent showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>退出 Application Proxy？</DialogTitle>
-          <DialogDescription>已保存的代理和规则会保留，未保存的修改将丢失。当前没有启用的规则或正在转发的连接。</DialogDescription>
+          <DialogDescription>已保存的代理和规则会保留，未保存的修改将丢失。{affected.length > 0 &&
+            "确认后立即停止接管新连接，应用可能直接联网。下载等未完成的连接可能在 30 秒后中断。"}</DialogDescription>
+          {affectedList}
         </DialogHeader>
         {error && <p role="alert" className="text-sm text-destructive">未能完成退出，请重试。</p>}
         <DialogFooter>
@@ -82,7 +124,7 @@ function ExitControl({ ready }: { ready: boolean }) {
           <Button disabled={busy} onClick={() => respond("confirm")}>确认退出</Button>
         </DialogFooter>
       </DialogContent>
-    </Dialog>
+    </Dialog>}
   </>
 }
 
@@ -106,7 +148,7 @@ export function App() {
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="border-b bg-card">
-        <div className="mx-auto flex h-16 max-w-5xl items-center gap-2 px-5 sm:px-9">
+        <div className="mx-auto flex h-14 max-w-5xl items-center gap-2 px-5 sm:px-9">
           <img src="/app-icon.svg" alt="" className="mr-1 size-8" />
           <span className="font-semibold tracking-tight">Application Proxy</span>
           {runtime.state === "ready" && <Badge variant="secondary">v{runtime.info.version}</Badge>}
@@ -120,7 +162,7 @@ export function App() {
         </div>
       </header>
       {runtime.state === "ready" || runtime.state === "preview" ?
-        <Workspace preview={runtime.state === "preview"} /> :
+        <Workspace preview={runtime.state === "preview"} windows={runtime.state === "ready" && runtime.info.platform === "Windows"} /> :
         <main className="m-auto grid justify-items-center gap-4 p-8">
           <p role="status">{runtime.state === "error" ? "无法连接桌面端，请重试。" : "正在读取本机运行信息…"}</p>
           {runtime.state === "error" && <Button onClick={() => setRuntime({ state: "loading" })}>

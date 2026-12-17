@@ -7,7 +7,8 @@ pub enum Category {
     Udp,
     Dns,
 }
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "state", content = "reason", rename_all = "camelCase")]
 pub enum ResultKind {
     Proxied,
     Blocked(Failure),

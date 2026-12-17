@@ -1,0 +1,149 @@
+import { useEffect, useRef, useState, type RefObject } from "react"
+import { AppWindow, FolderOpen, FolderPlus, RefreshCw, Search, Settings2, X } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import {
+  address, filterApplications, mergeApplications, scanApplications, useApplicationCatalog,
+  type ProxyConfig, type Rule, type Selection,
+} from "@/lib/proxy"
+
+export function ProgramIcon({ icon }: { icon?: string }) {
+  const [failed, setFailed] = useState("")
+  if (!icon || failed === icon) return <AppWindow className="size-5 text-muted-foreground" aria-hidden />
+  return <img alt="" loading="lazy" width="24" height="24" className="size-6 object-contain"
+    src={"data:image/png;base64," + icon} onError={() => setFailed(icon)} />
+}
+
+interface ListProps {
+  selected: Selection[]
+  rules: Rule[]
+  proxies?: ProxyConfig[]
+  disabled: boolean
+  onChange: (items: Selection[]) => void
+}
+
+export function ApplicationList({ items, selected, rules, proxies = [], disabled, onChange, focusOnEmpty }: ListProps & {
+  items: Selection[]
+  focusOnEmpty?: RefObject<HTMLButtonElement | null>
+}) {
+  const { catalog } = useApplicationCatalog()
+  const checked = new Set(selected.map(s => s.app.appKey))
+  const existing = new Map(rules.map(r => [r.app.appKey, r]))
+  const byId = new Map(proxies.map(p => [p.id, p]))
+  return (
+    <ul className="max-h-[clamp(6.25rem,calc(100dvh-20rem),17rem)] overflow-y-auto overscroll-contain p-1 md:max-h-[min(36dvh,20rem)]" aria-label="本机应用列表">
+      {items.map(item => {
+        const { app, label } = item
+        const rule = existing.get(app.appKey)
+        const proxy = rule && byId.get(rule.proxyId)
+        return <li key={app.appKey} className="relative">
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted/70 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring has-checked:bg-primary/5 has-disabled:cursor-default has-disabled:opacity-60">
+            <input type="checkbox" className="size-4 shrink-0 accent-primary" disabled={disabled || !!rule}
+              checked={checked.has(app.appKey)} onChange={({ currentTarget }) => {
+                // In the selected-only view the focused row is about to disappear.
+                if (!currentTarget.checked && focusOnEmpty && currentTarget === document.activeElement) {
+                  const row = currentTarget.closest("li")
+                  const sibling = row?.nextElementSibling ?? row?.previousElementSibling
+                  const target = sibling?.querySelector("input") ?? focusOnEmpty.current
+                  target?.focus()
+                }
+                onChange(currentTarget.checked
+                  ? mergeApplications(selected, [item]) : selected.filter(s => s.app.appKey !== app.appKey))
+              }} />
+            <span className="grid size-7 shrink-0 place-items-center"><ProgramIcon icon={catalog?.icons[app.appKey]} /></span>
+            <span className="min-w-0 flex-1" title={app.location}>
+              <span className="block truncate text-sm font-medium">{label ?? app.displayName}</span>
+              <span className={`mt-0.5 block text-xs leading-4 text-muted-foreground ${focusOnEmpty ? "break-all" : "truncate"}`}>{app.location}</span>
+            </span>
+            {rule && <span className="text-xs">已有规则</span>}
+          </label>
+          {rule && proxy && <details className="px-3 pb-2 pl-10 text-xs leading-5">
+            <summary className="cursor-pointer text-primary">查看原规则</summary>
+            <div className="break-all">{proxy.name} · {proxy.kind.toUpperCase()} · {address(proxy)}</div>
+            <div>{rule.onFailure === "restore" ? "故障时恢复原路径，可能直接联网" : "故障时阻止新连接"}</div>
+          </details>}
+        </li>
+      })}
+    </ul>
+  )
+}
+
+export function ApplicationPicker({ selected, rules, proxies, onChange, onPick, disabled, preview }: ListProps & {
+  preview: boolean
+  onPick: () => void
+}) {
+  const { catalog, error, loading } = useApplicationCatalog()
+  const [query, setQuery] = useState("")
+  const [onlySelected, setOnlySelected] = useState(false)
+  const [settings, setSettings] = useState(false)
+  const selectionToggle = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!preview) void scanApplications()
+  }, [preview])
+
+  const choices = onlySelected ? selected : mergeApplications(catalog?.items ?? [], selected)
+  const visible = filterApplications(choices, query)
+  const used = new Set(rules.map(r => r.app.appKey))
+  const available = visible.filter(s => !used.has(s.app.appKey))
+  return (
+    <div className="grid min-w-0 content-start gap-1.5 md:gap-2">
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="mr-auto text-sm font-medium">选择应用</span>
+        {catalog?.folders && <Button type="button" size="sm" variant="ghost" disabled={disabled}
+          aria-expanded={settings} onClick={() => setSettings(!settings)}><Settings2 />扫描目录</Button>}
+        <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={onPick}>
+          <FolderOpen />选择文件
+        </Button>
+      </div>
+      {settings && catalog?.folders && <div className="grid min-w-0 gap-2 rounded-xl border bg-muted/40 p-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <strong className="font-medium">开始菜单和已注册应用</strong>
+          <Button type="button" size="sm" variant="outline" disabled={disabled || loading || catalog.folders.length >= 8}
+            onClick={() => void scanApplications({ kind: "addFolder" })}><FolderPlus />添加目录</Button>
+        </div>
+        <p className="leading-5 text-muted-foreground">可另加 8 个本机目录，包含两层子目录。移除目录会保留已保存的规则。</p>
+        {catalog.folders.map(folder => <div key={folder.id} className="flex min-w-0 items-center gap-2">
+          <span className="flex-1 break-all">{folder.path}</span>
+          <Button type="button" size="icon" variant="ghost" disabled={disabled || loading}
+            aria-label={"移除扫描目录 " + folder.path} onClick={() => void scanApplications({ kind: "removeFolder", id: folder.id })}><X /></Button>
+        </div>)}
+        <p className="text-muted-foreground">列表在本机缓存 24 小时，可随时刷新。</p>
+      </div>}
+      <div className="overflow-hidden rounded-xl border">
+        <div className="flex items-center gap-2 border-b px-3 focus-within:border-primary focus-within:bg-primary/5">
+          <Search className="size-4 text-muted-foreground" />
+          <input type="search" placeholder="搜索应用名称或路径" aria-label="搜索应用名称或路径"
+            className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none"
+            value={query} onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => { if (event.key === "Enter") event.preventDefault() }} />
+          {query && <button type="button" aria-label="清除搜索" onClick={() => setQuery("")}><X className="size-4" /></button>}
+          <span className="text-xs tabular-nums text-muted-foreground">{visible.length}</span>
+          <Button type="button" size="icon" variant="ghost" aria-label="重新扫描" title="重新扫描"
+            disabled={disabled || loading} onClick={() => void scanApplications({ kind: "refresh" })}>
+            <RefreshCw className={loading ? "animate-spin" : ""} />
+          </Button>
+        </div>
+        {catalog?.limited && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">部分目录不可读取或已达扫描上限，可直接选择文件。</p>}
+        {error && <p className="p-3 text-xs text-destructive" role="alert">{error} <button type="button" className="underline" onClick={() => void scanApplications({ kind: "refresh" })}>重试</button></p>}
+        {visible.length > 0 ? <ApplicationList proxies={proxies} items={visible} selected={selected} rules={rules}
+          focusOnEmpty={onlySelected ? selectionToggle : undefined} disabled={disabled} onChange={onChange} /> :
+          <p role="status" className="px-4 py-8 text-center text-sm text-muted-foreground">
+            {preview ? "浏览器预览无法扫描本机应用" : loading ? "正在扫描本机应用…" :
+              query ? "没有匹配的应用" : onlySelected ? "尚未选择应用" : "未发现应用，可手动选择文件"}
+          </p>}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+        <button ref={selectionToggle} type="button" className="rounded px-1 py-1 text-primary hover:underline"
+          aria-pressed={onlySelected} onClick={() => { setOnlySelected(!onlySelected); setQuery("") }}>
+          {onlySelected ? "显示全部" : `已选 ${selected.length} 个应用`}
+        </button>
+        <div className="flex items-center gap-3">
+          {!onlySelected && <button type="button" disabled={disabled || !available.length}
+            className="text-primary disabled:text-muted-foreground" onClick={() => onChange(mergeApplications(selected, available))}>全选结果</button>}
+          <button type="button" disabled={disabled || !selected.length} className="flex items-center gap-1 disabled:text-muted-foreground"
+            onClick={() => { onChange([]); setOnlySelected(false) }}><X className="size-3" />清空</button>
+        </div>
+      </div>
+    </div>
+  )
+}

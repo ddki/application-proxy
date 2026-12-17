@@ -1,0 +1,178 @@
+#requires -Version 7.3
+# Exercise a separate Tauri identifier and WebView2 profile. No input is sent
+# to the user's running application, desktop, or any of the scanned programs.
+$ErrorActionPreference = 'Stop'
+if (!$IsWindows) { throw 'Requires Windows with WebView2' }
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$root = [Windows.Automation.AutomationElement]::RootElement
+$all = [Windows.Automation.Condition]::TrueCondition
+$children = [Windows.Automation.TreeScope]::Children
+$descendants = [Windows.Automation.TreeScope]::Descendants
+
+function Wait-ForUi($description, [scriptblock]$read) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($app.HasExited) { throw "App exited while waiting for $description" }
+        try {
+            $found = & $read
+            if ($found) { return $found }
+        } catch [Windows.Automation.ElementNotAvailableException] {}
+        Start-Sleep -Milliseconds 120
+    } while ($timer.Elapsed.TotalSeconds -lt 20)
+    throw "Timed out waiting for $description"
+}
+
+function Find-Widget($name, $kind = 'Button') {
+    $match = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::NameProperty, $name)
+    Wait-ForUi "$kind $name" {
+        foreach ($item in $window.FindAll($descendants, $match)) {
+            if ($item.Current.ControlType.ProgrammaticName -eq "ControlType.$kind" -and $item.Current.IsEnabled) {
+                return $item
+            }
+        }
+    }
+}
+
+function Invoke-Widget($name) {
+    $widget = Find-Widget $name
+    # aria-pressed exposes a TogglePattern in WebView2.
+    $pattern = $null
+    if ($widget.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Toggle()
+    } else {
+        $widget.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    }
+}
+
+function Set-FieldValue($name, $value, $kind = 'Edit') {
+    $widget = Find-Widget $name $kind
+    $widget.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($value)
+}
+
+function Get-AppChecks {
+    $condition = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::CheckBox)
+    $window.FindAll($descendants, $condition) | Where-Object { $_.Current.IsEnabled }
+}
+
+function Test-Window([bool]$restart) {
+    $app = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
+    try {
+        $mine = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$app.Id)
+        $window = Wait-ForUi 'Tauri window' {
+            $root.FindAll($children, $mine) | Where-Object { $_.Current.ClassName -eq 'Tauri Window' }
+        }
+        $null = Wait-ForUi 'isolated configuration' { Test-Path -LiteralPath (Join-Path $profileDir 'writer.lock') }
+        if (!$restart) {
+            Invoke-Widget '添加代理'
+            Set-FieldValue '代理名称' 'Test Office'
+            Set-FieldValue '主机地址' '127.0.0.1'
+            Set-FieldValue '端口' '8080' 'Spinner'
+            Invoke-Widget '保存'
+            Invoke-Widget '添加规则'
+            $checks = Wait-ForUi 'two scanned programs' {
+                $visible = @(Get-AppChecks)
+                if ($visible.Count -ge 2) { $visible }
+            }
+            foreach ($index in 0, 1) {
+                $checks[$index].GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+                $null = Find-Widget "已选 $($index + 1) 个应用"
+            }
+            Invoke-Widget '已选 2 个应用'
+            $null = Find-Widget '显示全部'
+            $selected = @(Get-AppChecks)
+            if ($selected.Count -ne 2) { throw 'Unexpected selection count' }
+            foreach ($box in $selected) {
+                $state = $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+                if ($state -ne 'On') { throw 'Checkbox state lost' }
+            }
+            Invoke-Widget '保存 2 条规则'
+        }
+        $null = Wait-ForUi 'two saved rules' {
+            @($window.FindAll($descendants, $all) | Where-Object { $_.Current.Name -like '编辑规则 *' }).Count -eq 2
+        }
+        $names = $window.FindAll($descendants, $all) | ForEach-Object { $_.Current.Name }
+        if (!($names -like '仅配置模式*') -or $names -contains '启用') { throw 'Unexpected system capability' }
+        $saved = Get-Content -LiteralPath $configFile -Encoding UTF8 -Raw | ConvertFrom-Json
+        if ($saved.rules.Count -ne 2 -or $saved.proxies.Count -ne 1 -or
+            $saved.rules[0].app.appKey -eq $saved.rules[1].app.appKey -or
+            ($saved.rules | Where-Object { $_.proxyId -ne $saved.proxies[0].id })) { throw 'Invalid saved rules' }
+        $cacheFile = Join-Path $cacheDir 'applications-v1.json'
+        $stamp = (Get-Item -LiteralPath $cacheFile).LastWriteTimeUtc
+        if ($restart -and $stamp -ne $initialStamp) { throw 'Startup rewrote a valid cache' }
+        Invoke-Widget '添加规则'
+        $null = Find-Widget '扫描目录'
+        $null = Wait-ForUi 'existing applications disabled' {
+            $widgets = $window.FindAll($descendants, $all)
+            @($widgets | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::CheckBox -and !$_.Current.IsEnabled }).Count -eq 2
+        }
+        if ((Get-Item -LiteralPath $cacheFile).LastWriteTimeUtc -ne $stamp) { throw 'Reopening triggered a rescan' }
+        Invoke-Widget '取消'
+        $null = Find-Widget '添加规则'
+        if (Get-NetTCPConnection -State Listen | Where-Object OwningProcess -eq $app.Id) { throw 'Unexpected listener' }
+        $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+        Invoke-Widget '取消'
+        Invoke-Widget '退出'
+        Invoke-Widget '确认退出'
+        if (!$app.WaitForExit(20000) -or $app.ExitCode -ne 0) { throw 'Unclean exit' }
+    } finally {
+        if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+        $app.Dispose()
+    }
+}
+
+# Build a copy with a distinct app ID and binary name. Cargo still verifies the
+# original lockfile. Only this child process receives the temporary WebView2 path.
+$id = 'dev.application-proxy.test-' + [Guid]::NewGuid().ToString('N')
+$profileDir = Join-Path ([Environment]::GetFolderPath('ApplicationData')) $id
+$cacheDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $id
+$configFile = Join-Path $profileDir 'config.json'
+$stage = Join-Path (Join-Path $PWD 'target') $id
+$created = @($stage, $profileDir, $cacheDir)
+foreach ($path in $created) {
+    if (Test-Path -LiteralPath $path) { throw 'Test path already exists' }
+}
+$env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $cacheDir 'webview'
+try {
+    $src = Join-Path $stage 'src-tauri'
+    $null = New-Item -ItemType Directory -Path $src -Force
+    Copy-Item -LiteralPath 'Cargo.toml','Cargo.lock','crates','dist' -Destination $stage -Recurse
+    foreach ($item in 'Cargo.toml','build.rs','icons','src','capabilities','permissions') {
+        Copy-Item -LiteralPath (Join-Path 'src-tauri' $item) -Destination $src -Recurse
+    }
+    $config = Get-Content -Raw -LiteralPath 'src-tauri/tauri.conf.json' | ConvertFrom-Json
+    $config.identifier = $id
+    $config | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath (Join-Path $src 'tauri.conf.json') -Encoding utf8
+    Add-Content -LiteralPath (Join-Path $src 'Cargo.toml') -Value @'
+
+[[bin]]
+name = "windows-desktop-test"
+path = "src/main.rs"
+'@
+    $manifest = Join-Path $stage 'Cargo.toml'
+    $build = cargo build --locked --manifest-path $manifest --release -p application-proxy --bin windows-desktop-test --features tauri/custom-protocol --message-format=json-render-diagnostics
+    if ($LASTEXITCODE -ne 0) { throw 'Test build failed' }
+    $exe = ($build | ConvertFrom-Json | Where-Object { $_.executable -and $_.target.name -eq 'windows-desktop-test' }).executable
+    if (!$exe -or !(Test-Path -LiteralPath $exe)) { throw 'Test binary missing' }
+    Test-Window $false
+    $initialStamp = (Get-Item -LiteralPath (Join-Path $cacheDir 'applications-v1.json')).LastWriteTimeUtc
+    $savedHash = (Get-FileHash -LiteralPath $configFile).Hash
+    Write-Output 'Windows WebView2: scan, multi-select, save, cancel close and exit OK'
+    Test-Window $true
+    if ((Get-FileHash -LiteralPath $configFile).Hash -ne $savedHash) { throw 'Configuration changed on restart' }
+    Write-Output 'Windows WebView2: persisted selection, warm catalog, no listeners and exit OK'
+} finally {
+    foreach ($path in $created) {
+        if (!(Test-Path -LiteralPath $path)) { continue }
+        $resolved = (Resolve-Path -LiteralPath $path).Path
+        if ($resolved -ne [IO.Path]::GetFullPath($path) -or (Split-Path -Leaf $resolved) -ne $id -or
+            (Get-Item -LiteralPath $resolved).LinkType) { throw 'Unexpected test directory' }
+        for ($try = 1; $try -le 10; $try++) {
+            try { Remove-Item -LiteralPath $resolved -Recurse -Force; break }
+            catch { if ($try -eq 10) { throw }; Start-Sleep -Milliseconds 300 }
+        }
+    }
+}

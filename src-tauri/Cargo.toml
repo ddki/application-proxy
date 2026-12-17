@@ -13,10 +13,26 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dunce = "1"
 uuid = { version = "1", features = ["v4"] }
+zeroize = "1.9"
+socket2 = "0.6"
+keyring-core = "1.1"
 tauri = { version = "2", features = [] }
 
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "1.1", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { version = "1.0", features = ["rt-async-io-crypto-rust"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
 plist = "1"
+
+[dev-dependencies]
+plist = "1"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "1.1", features = ["net", "process"] }
 
 [lints]
 workspace = true

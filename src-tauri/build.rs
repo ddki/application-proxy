@@ -4,8 +4,13 @@ fn main() {
         "request_exit",
         "proxy_snapshot",
         "pick_application",
+        "scan_applications",
         "save_proxy",
         "save_rule",
+        "check_rule",
+        "retry_cleanup",
+        "retry_credentials",
+        "set_rule_enabled",
         "delete_rule",
         "delete_proxy",
     ]);

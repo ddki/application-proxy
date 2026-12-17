@@ -1,6 +1,7 @@
 use crate::model::Policy;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Failure {
     Connect,
     Unsupported,

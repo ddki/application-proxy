@@ -50,6 +50,12 @@ pub struct Instance {
     pub birth: u64,
 }
 
+impl Instance {
+    pub fn is_identified(&self) -> bool {
+        self.pid != 0 && !self.user.trim().is_empty() && !self.user.chars().any(char::is_control)
+    }
+}
+
 pub enum Parent<'a> {
     Root,
     Known(&'a Process),
@@ -66,6 +72,7 @@ struct Node {
     app_key: String,
     parent: Option<Process>,
     incomplete: bool,
+    identified: bool,
 }
 
 impl Process {
@@ -73,16 +80,27 @@ impl Process {
         let (parent, incomplete) = match parent {
             Parent::Root => (None, false),
             Parent::Unknown => (None, true),
-            Parent::Known(p) if p.id().boot != id.boot || p.id() == &id => (None, true),
+            Parent::Known(p)
+                if !p.id().is_identified() || p.id().boot != id.boot || p.id() == &id =>
+            {
+                (None, true)
+            }
             Parent::Known(p) if p.id().user != id.user => (None, false),
             Parent::Known(p) => (Some(p.clone()), false),
         };
+        // A missing caller is never evidence of a different user or an unmatched app.
+        let identified =
+            id.is_identified() && !app_key.is_empty() && !app_key.chars().any(char::is_control);
         Self(Arc::new(Node {
+            identified,
             id,
             app_key,
             parent,
             incomplete,
         }))
+    }
+    pub fn is_identified(&self) -> bool {
+        self.0.identified
     }
     pub fn id(&self) -> &Instance {
         &self.0.id

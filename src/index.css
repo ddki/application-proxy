@@ -128,11 +128,13 @@
     @apply font-sans;
     }
 }
-.field {
-  @apply grid min-w-0 gap-1.5 font-medium;
-}
-.field input, .field select {
-  @apply h-10 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-sm font-normal outline-none focus:border-primary focus:ring-2 focus:ring-primary/20;
+@layer components {
+  .field {
+    @apply grid min-w-0 gap-1.5 font-medium;
+  }
+  .field input, .field select {
+    @apply h-10 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-sm font-normal outline-none focus:border-primary focus:ring-2 focus:ring-primary/20;
+  }
 }
 .choice {
   @apply flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 has-checked:border-primary/50 has-checked:bg-primary/5;

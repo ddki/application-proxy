@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
+import { useSyncExternalStore } from "react"
 
 export type Auth = { mode: "none" } | { mode: "password"; username: string }
 export interface ProxyConfig {
@@ -12,21 +13,67 @@ export interface ProxyConfig {
 }
 
 interface Application { displayName: string; location: string; appKey: string }
-export interface Selection { selectionId: string; app: Application }
+export interface Selection { selectionId: string; label?: string; app: Application }
 export interface Rule {
   id: string
   app: Application
   proxyId: string
   onFailure: "block" | "restore"
 }
+export type Outcome = null | { state: "proxied" } |
+  { state: "blocked" | "restored"; reason: "connect" | "login" | "unsupported" }
+
+export interface Effective {
+  ruleId: string
+  proxy: ProxyConfig
+  onFailure: Rule["onFailure"]
+  instances: Array<{
+    id: string
+    name: string
+    inherited: boolean
+    tcp: Outcome
+    udp: Outcome
+    dns: Outcome
+  }>
+}
+
+export interface ProtectionLost {
+  ruleIds: string[]
+  reason: "componentLost" | "attributionUnavailable" | "unknown"
+  cleanupPending: boolean
+}
+
+export interface CredentialStatus {
+  remember: boolean
+  needsPassword: boolean
+}
+
+type LoginEdit = { mode: "none" } | {
+  mode: "password"
+  username: string
+  remember?: boolean
+  secretAction?: "keep" | "replace" | "clear"
+}
+
 export interface Snapshot {
+  credentials?: Record<string, CredentialStatus>
+  vaultAvailable?: boolean
+  credentialCleanupPending?: boolean
+  canEnable?: boolean
+  failedRules?: string[]
+  effective?: Effective[]
+  protectionLost?: ProtectionLost | null
+  sessionId?: string
+  sequence?: number
+  generation?: number | null
   revision: number
   proxies: ProxyConfig[]
   rules: Rule[]
 }
 
 export type Edit =
-  | { command: "save_proxy"; request: Omit<ProxyConfig, "id"> & { id?: string } }
+  | { command: "set_rule_enabled"; request: { id: string; enabled: boolean } }
+  | { command: "save_proxy"; request: Omit<ProxyConfig, "id" | "auth"> & { id?: string; auth: LoginEdit } }
   | { command: "save_rule"; request: Pick<Rule, "proxyId" | "onFailure"> & { id?: string; selectionIds: string[] } }
   | { command: "delete_rule" | "delete_proxy"; request: { id: string } }
 
@@ -46,14 +93,29 @@ const messages: Record<string, string> = {
   invalidHost: "请填写有效的主机名或 IP 地址，不要包含协议、路径或端口。",
   invalidPort: "端口应为 1 到 65535 之间的整数。",
   invalidUsername: "请输入有效的代理账号。",
+  missingSelection: "程序已失效，请重新选择。此次未保存任何规则。",
   invalidSelection: "程序已失效或选择已变更，请重新选择可执行文件。",
-  pickerUnavailable: "无法打开系统选择器，请从文件管理器拖入程序文件。",
+  pickerUnavailable: "无法打开系统选择器，请从应用列表中选择。",
+  scanFailed: "扫描失败，请重试或选择程序文件。",
+  invalidFolder: "请选择本机固定磁盘中的文件夹，不能选择整个磁盘。",
+  folderLimit: "最多添加 8 个扫描目录，请先移除一个。",
   invalidApp: "请检查程序位置后重新选择。",
+  missingApp: "找不到原程序或位置已改变。请重新选择程序，再保存规则。",
   missingProxy: "代理已不存在，请重新选择。",
   missingRule: "规则已不存在，请刷新后重试。",
   busy: "另一窗口正在管理此配置。请关闭另一窗口后重试。",
   corrupt: "配置文件损坏或版本不兼容。已保留原文件，请恢复配置后重试。",
   staleRevision: "配置或确认信息已变化，请刷新后重试。",
+  releaseFailed: "未能确认清理完成，请重试清理。",
+  rolledBack: "保存失败，已恢复原配置。切换期间建立的连接可能仍使用新路径。",
+  applyFailed: "未能应用更改，请核对当前生效的规则后重试。",
+  permissionDenied: "未获得系统授权，规则保持原状。请允许本机代理权限后重试。",
+  listenerUnavailable: "无法启动本机转发监听，规则保持原状。请检查端口占用和本机网络权限后重试。",
+  unsupported: "当前系统不支持所需的代理功能，规则保持原状。请检查系统版本和代理组件。",
+  vaultUnavailable: "本机凭据库不可用。请解锁后重试，或取消记住密码，仅在本次运行中使用。",
+  invalidPassword: "密码不能为空或包含控制字符。请检查账号和密码是否符合代理要求。",
+  credentialRequired: "缺少代理密码，请先更新登录信息。",
+  attributionUnavailable: "无法确定应用的网络请求来源，当前不能启用规则。",
   storageFailed: "无法读写本机配置，请检查目录权限后重试。",
 }
 
@@ -74,7 +136,11 @@ export function readConfig() {
 }
 
 export function newest(current: Snapshot | undefined, incoming: Snapshot) {
-  return current && current.revision >= incoming.revision ? current : incoming
+  if (!current) return incoming
+  if (current.sessionId && incoming.sessionId !== current.sessionId) return current
+  if (incoming.revision < current.revision) return current
+  if (current.sequence != null) return (incoming.sequence ?? -1) > current.sequence ? incoming : current
+  return incoming.revision > current.revision ? incoming : current
 }
 
 export function watchConfig(
@@ -118,9 +184,30 @@ export function watchConfig(
   return stop
 }
 
-export async function saveEdit(edit: Edit, revision: number, confirmation?: string) {
+export async function retryCredentials() {
   if (!isTauri()) throw new Error("preview")
+  return invoke<Snapshot>("retry_credentials")
+}
+
+export async function saveEdit(edit: Edit, revision: number, confirmation?: string, password?: string) {
+  if (!isTauri()) throw new Error("preview")
+  if (edit.command === "save_proxy" && edit.request.auth.mode === "password" && edit.request.auth.secretAction === "replace") {
+    if (!password) throw { code: "credentialRequired" }
+    return invoke<Snapshot>(edit.command, { request: {
+      ...edit.request, revision, confirmation, auth: { ...edit.request.auth, password },
+    } })
+  }
   return invoke<Snapshot>(edit.command, { request: { ...edit.request, revision, confirmation } })
+}
+
+export async function retryCleanup() {
+  if (!isTauri()) throw new Error("preview")
+  return invoke<Snapshot>("retry_cleanup")
+}
+
+export async function checkRule(revision: number, id: string) {
+  if (!isTauri()) throw new Error("preview")
+  return invoke<void>("check_rule", { request: { revision, id } })
 }
 
 export async function pickApplications(multiple: boolean) {
@@ -140,14 +227,70 @@ export function splitSelections(items: Selection[], rules: Rule[]) {
   return { fresh, duplicates }
 }
 
-export function onApplicationDrop(onDrop: (items: Selection[] | null) => void) {
-  if (!isTauri()) return Promise.resolve(() => {})
-  return listen<Selection[] | null>("application-drop", event => onDrop(event.payload))
+interface Catalog {
+  items: Selection[]
+  icons: Record<string, string>
+  folders: { id: string; path: string }[] | null
+  limited: boolean
+  cached: boolean
+  age_seconds?: number
 }
 
-export function onExitRequest(prompt: (token: string) => void) {
+type ScanChange = { kind: "refresh" | "addFolder" } | { kind: "removeFolder"; id: string }
+interface ScanState { catalog?: Catalog; loading: boolean; error: string }
+const empty: ScanState = { loading: false, error: "" }
+let state = empty
+let expires = 0
+const listeners = new Set<() => void>()
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+function publish(next: ScanState) {
+  state = next
+  listeners.forEach(listener => listener())
+}
+
+export function useApplicationCatalog() {
+  return useSyncExternalStore(subscribe, () => state, () => empty)
+}
+
+// Selection IDs belong to this WebView session. Never persist them in browser storage.
+export async function scanApplications(change?: ScanChange) {
+  if (!isTauri()) throw new Error("preview")
+  if (state.loading || (!change && state.catalog && Date.now() < expires)) return
+  publish({ ...state, loading: true, error: "" })
+  try {
+    const catalog = await invoke<Catalog>("scan_applications", { change })
+    expires = Date.now() + Math.max(0, 86400 - (catalog.age_seconds ?? 0)) * 1000
+    publish({ catalog, loading: false, error: "" })
+  } catch (error) {
+    publish({ ...state, loading: false, error: problem(error) })
+  }
+}
+
+export function mergeApplications(first: Selection[], more: Selection[]) {
+  const entries = new Map(first.map(s => [s.app.appKey, s]))
+  for (const item of more) if (!entries.has(item.app.appKey)) entries.set(item.app.appKey, item)
+  return [...entries.values()]
+}
+
+export function filterApplications(items: Selection[], search: string) {
+  const query = search.trim().toLowerCase()
+  return query ? items.filter(({ label, app }) =>
+    [label, app.displayName, app.location].some(s => s?.toLowerCase().includes(query))) : items
+}
+
+interface ExitPrompt { token: string; affected: string[] }
+
+export function onExitRequest(prompt: (request: ExitPrompt) => void) {
   if (!isTauri()) return Promise.resolve(() => {})
-  return listen<string>("confirm-exit", event => prompt(event.payload))
+  return listen<ExitPrompt>("confirm-exit", event => prompt(event.payload))
+}
+
+export function onExitProgress(update: (seconds: number) => void) {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<number>("exit-progress", event => update(event.payload))
 }
 
 export async function requestExit(action: "request" | "shown" | "cancel" | "confirm", token?: string) {

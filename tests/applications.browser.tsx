@@ -1,0 +1,302 @@
+import { createRoot } from "react-dom/client"
+import { mockIPC } from "@tauri-apps/api/mocks"
+import { emit } from "@tauri-apps/api/event"
+import { App } from "../src/App"
+import "../src/index.css"
+
+const items = ["Alpha", "Beta", "已有", "手动"].map(key => ({
+  selectionId: key, label: key, app: { displayName: key + ".exe", location: "C:/Apps/" + key + ".exe", appKey: key },
+}))
+const config = {
+  revision: 1, proxies: [{ id: "p", name: "Office", kind: "http", host: "localhost", port: 8080, auth: { mode: "none" } }],
+  rules: [{ id: "r", app: items[2].app, proxyId: "p", onFailure: "block" }],
+}
+let snapshot: unknown = config
+const activated = {
+  ...config, revision: 2, sequence: 3, canEnable: true, generation: 1,
+  proxies: [...config.proxies, { ...config.proxies[0], id: "other", name: "Backup", port: 9090 }],
+  effective: [{ ruleId: "r", proxy: config.proxies[0], onFailure: "block", instances: [
+    { id: "a", name: "helper.exe", inherited: true, tcp: { state: "proxied" }, udp: { state: "blocked", reason: "unsupported" }, dns: null },
+  ] }],
+}
+const lost = { ruleIds: ["r"], reason: "attributionUnavailable", cleanupPending: true }
+const saves: string[][] = []
+const exits: string[] = []
+let logins = 0
+let scans = 0
+let folders: {id: string; path: string}[] = []
+let removed = false
+Object.defineProperty(window, "isTauri", { value: true, configurable: true })
+mockIPC((command, args) => {
+  if (command === "runtime_info") return { platform: "fixture", arch: "test", version: "1" }
+  if (command === "request_exit") {
+    const { action, token } = args as { action: string; token?: string }
+    if (action !== "request" && token !== "token") throw new Error("Unexpected exit token")
+    if (action === "request" && exits.at(-1) !== "request") {
+      exits.push(action)
+      return Promise.reject({ code: "releaseFailed" })
+    }
+    exits.push(action)
+    return
+  }
+  if (command === "proxy_snapshot") return snapshot
+  if (command === "set_rule_enabled") {
+    const { request } = args as {request: {id: string; enabled: boolean; confirmation?: string}}
+    if (request.id !== "r" || !request.enabled) throw new Error("Unexpected state")
+    if (!request.confirmation) return Promise.reject({
+      code: "confirmationRequired", affected: ["C:/Apps/已有.exe"], confirmation: "switch-on", mayRestore: false,
+    })
+    if (request.confirmation === "switch-on") return Promise.reject({
+      code: "confirmationRequired", affected: ["C:/Apps/已有.exe", "C:/Apps/child.exe"], confirmation: "updated", mayRestore: false,
+    })
+    if (request.confirmation !== "updated") throw new Error("Unexpected confirmation")
+    return snapshot = activated
+  }
+  if (command === "retry_cleanup") {
+    return snapshot = { ...config, revision: 2, sequence: 5, protectionLost: { ...lost, cleanupPending: false } }
+  }
+  if (command === "check_rule") return Promise.reject({ code: "missingApp" })
+  if (command === "scan_applications") {
+    if (++scans === 1) return Promise.reject({ code: "scanFailed" })
+    const { change } = args as {change?: {kind: string; id?: string}}
+    if (change?.kind === "addFolder") folders = [{id: "fixture", path: "C:/Custom apps"}]
+    if (change?.kind === "removeFolder") {
+      if (change.id !== "fixture") throw new Error("Wrong folder ID")
+      folders = []
+    }
+    return {
+      items: items.slice(0,folders.length ? 4 : 3).filter(item => !removed || item.selectionId !== "Beta"),
+      icons: {Alpha: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="},
+      folders, limited: false, cached: false,
+    }
+  }
+  if (command === "pick_application") return (args as { multiple: boolean }).multiple ? items.slice(1) : [items[3]]
+  if (command === "delete_rule") {
+    return Promise.reject({ code: "confirmationRequired", affected: [items[2].app.location], confirmation: "remove" })
+  }
+  if (command === "save_proxy") {
+    const { request } = args as { request: { confirmation?: string; auth: Record<string, unknown> } }
+    if (request.auth.secretAction !== "replace" || request.auth.password !== "fixture-login" ||
+      request.auth.remember !== true || request.auth.username !== "fixture") throw new Error("unexpected credentials")
+    logins++
+    if (!request.confirmation) return Promise.reject({ code: "confirmationRequired", confirmation: "save", affected: ["A.exe"] })
+    if (request.confirmation !== "save") throw new Error("unexpected confirmation")
+    return snapshot = { ...config, revision: 3, sequence: 7, canEnable: true, vaultAvailable: true,
+      proxies: [{ ...config.proxies[0], auth: { mode: "password", username: "fixture" } }],
+      credentials: { p: { remember: true, needsPassword: false } } }
+  }
+  if (command === "save_rule") {
+    const { request } = args as { request: { id?: string; proxyId: string; selectionIds: string[]; confirmation?: string } }
+    const ids = request.selectionIds
+    if (request.id) {
+      if (request.proxyId !== "other" || ids.join() !== "手动") throw new Error("unexpected rule")
+      if (!request.confirmation) return Promise.reject({ code: "confirmationRequired", confirmation: "change", affected: [items[2].app.location, items[3].app.location] })
+      if (request.confirmation !== "change") throw new Error("unexpected confirmation")
+      return Promise.reject({ code: "rolledBack" })
+    }
+    if (ids.join() === "Alpha,Beta" && !removed) {
+      removed = true
+      return Promise.reject({ code: "missingSelection", selectionId: "Beta" })
+    }
+    saves.push(ids)
+    return snapshot = { ...config, revision: 2, sequence: 2, canEnable: true }
+  }
+  throw new Error(command)
+}, { shouldMockEvents: true })
+
+const node = document.getElementById("root")!
+createRoot(node).render(<App />)
+const wait = () => new Promise(done => setTimeout(done, 40))
+const button = (name: string) => Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === name)
+async function check(label: string, condition: () => unknown) {
+  for (let n = 0; n < 30; n++) {
+    if (condition()) return
+    await wait()
+  }
+  throw new Error(label + " events=" + exits.join() + " open=" + !!document.querySelector("[role=dialog][data-open]"))
+}
+
+async function run() {
+  await check("open", () => button("添加规则"))
+  const theme = () => document.querySelector<HTMLButtonElement>('button[aria-label*="主题"]')!
+  const dark = () => document.documentElement.classList.contains("dark")
+  const initial = dark()
+  const background = getComputedStyle(document.body).backgroundColor
+  theme().click()
+  await check("switch theme", () => dark() !== initial && getComputedStyle(document.body).backgroundColor !== background)
+  theme().click()
+  await check("restore theme", () => dark() === initial)
+  const filter = document.querySelector<HTMLInputElement>('input[aria-label="查找规则"]')!
+  function typeFilter(value: string) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filter, value)
+    filter.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+  typeFilter("no-such-rule")
+  await check("empty filter", () => document.body.textContent?.includes("没有匹配的规则"))
+  typeFilter("office")
+  await check("match proxy", () => document.querySelector('[aria-label="编辑规则 已有.exe"]'))
+  typeFilter("")
+  const edit = document.querySelector<HTMLButtonElement>('button[aria-label="编辑规则 已有.exe"]')!
+  edit.focus()
+  edit.click()
+  await check("missing file", () => document.querySelector('[role="alert"]')?.textContent?.includes("重新选择程序"))
+  button("取消")!.click()
+  await check("close editor", () => !document.querySelector("[role=dialog]"))
+  await check("restore focus", () => document.activeElement === edit)
+  button("添加规则")!.click()
+  await check("retry", () => button("重试"))
+  await check("focus search", () => document.activeElement === document.querySelector('input[type=search]'))
+  button("重试")!.click()
+  const boxes = () => document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")
+  await check("list", () => boxes().length === 3 && boxes()[2].disabled)
+  const dialog = document.querySelector<HTMLElement>("[role=dialog]")!
+  await check("layout", () => dialog && dialog.scrollWidth <= dialog.clientWidth + 1)
+  const visiblePolicy = [...dialog.querySelectorAll("fieldset,select")].filter(el =>
+    el.textContent?.includes("阻止新连接") && el.getClientRects().length > 0)
+  if (visiblePolicy.length !== 1) throw new Error("Expected exactly one visible failure policy")
+  const original = document.querySelector<HTMLDetailsElement>("details")!
+  original.querySelector("summary")!.click()
+  await check("view existing", () => original.open && original.textContent?.includes("localhost:8080"))
+  boxes()[0].click()
+  await check("first", () => button("已选 1 个应用"))
+  const search = document.querySelector<HTMLInputElement>("input[type=search]")!
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "beta")
+  search.dispatchEvent(new Event("input", { bubbles: true }))
+  await check("filter", () => boxes().length === 1)
+  boxes()[0].click()
+  await check("second", () => button("保存 2 条规则"))
+  button("已选 2 个应用")!.click()
+  await check("selected only", () => boxes().length === 2 && button("显示全部"))
+  boxes()[0].focus()
+  boxes()[0].click()
+  await check("remove selected", () => boxes().length === 1 && button("保存"))
+  await check("focus remaining choice", () => document.activeElement === boxes()[0])
+  button("显示全部")!.click()
+  await check("keep choice", () => boxes().length === 3 && boxes()[1].checked && !boxes()[0].checked)
+  button("已选 1 个应用")!.click()
+  await check("last selected", () => boxes().length === 1 && boxes()[0].checked)
+  boxes()[0].focus()
+  boxes()[0].click()
+  await check("focus empty selection", () => boxes().length === 0 && document.activeElement === button("显示全部"))
+  button("显示全部")!.click()
+  await check("show catalog", () => boxes().length === 3 && !boxes()[1].checked)
+  boxes()[1].click()
+  await check("select again", () => button("已选 1 个应用"))
+  button("取消")!.click()
+  await check("cancel", () => !document.querySelector("[role=dialog]") && saves.length === 0)
+  button("添加规则")!.click()
+  await check("reopen", () => boxes().length === 3 && !boxes()[0].checked)
+  if (scans !== 2) throw new Error("Reopened list must reuse the scan")
+  await check("icon", () => document.querySelector<HTMLImageElement>('ul[aria-label="本机应用列表"] img')?.naturalWidth)
+  button("扫描目录")!.click()
+  await check("manage folders", () => button("添加目录"))
+  button("添加目录")!.click()
+  await check("add folder", () => boxes().length === 4 && document.body.textContent?.includes("C:/Custom apps"))
+  document.querySelector<HTMLButtonElement>('button[aria-label="移除扫描目录 C:/Custom apps"]')!.click()
+  await check("remove folder", () => boxes().length === 3 && !document.body.textContent?.includes("C:/Custom apps"))
+  button("扫描目录")!.click()
+  boxes()[0].click()
+  await check("before refresh", () => boxes()[0].checked)
+  document.querySelector<HTMLButtonElement>('button[aria-label="重新扫描"]')!.click()
+  await check("refresh", () => scans === 5 && boxes()[0].checked)
+  button("全选结果")!.click()
+  await check("all", () => button("保存 2 条规则"))
+  button("保存 2 条规则")!.click()
+  await check("invalid target", () => removed && saves.length === 0 && document.querySelector("[role=alert]")?.textContent?.includes("Beta.exe") && button("已选 1 个应用") && boxes().length === 2)
+  await check("retained", () => boxes()[0].checked && !button("选择文件")!.disabled)
+  removed = false
+  button("选择文件")!.click()
+  await check("manual", () => button("保存 3 条规则"))
+  button("保存 3 条规则")!.click()
+  await check("atomic", () => saves.length === 1 && saves[0].join() === "Alpha,Beta,手动")
+  await check("saved", () => !document.querySelector("[role=dialog]") && button("启用"))
+  button("启用")!.click()
+  await check("permission notice", () => button("确认变更") && document.body.textContent?.includes("临时监听"))
+  button("取消")!.click()
+  await check("cancel enable", () => !button("确认变更") && !button("停用"))
+  button("启用")!.click()
+  await check("second enable", () => button("确认变更"))
+  button("确认变更")!.click()
+  await check("changed impact", () => document.querySelector('[aria-label="变更影响范围"]')?.textContent?.includes("child.exe")
+    && document.querySelector('[role=dialog] [role=alert]')?.textContent?.includes("运行实例已变化") && !button("停用"))
+  button("确认变更")!.click()
+  await check("active", () => button("停用") && document.body.textContent?.includes("UDP · 已阻止") && document.body.textContent?.includes("继承自 已有.exe"))
+  document.querySelector<HTMLButtonElement>('button[aria-label="编辑规则 已有.exe"]')!.click()
+  await check("reselect", () => button("重新选择"))
+  button("重新选择")!.click()
+  await check("new app", () => document.querySelector("#edit")?.textContent?.includes("手动.exe"))
+  const proxy = document.querySelector<HTMLSelectElement>("#edit select")!
+  proxy.value = "other"
+  proxy.dispatchEvent(new Event("change", { bubbles: true }))
+  await check("new path", () => proxy.value === "other" && !button("保存")?.disabled)
+  button("保存")!.click()
+  await check("compare paths", () => button("确认变更") && document.body.textContent?.includes("当前生效 · Office") && document.body.textContent.includes("变更后 · Backup"))
+  button("返回")!.click()
+  await check("review edit", () => button("保存") && proxy.value === "other")
+  button("保存")!.click()
+  await check("confirm again", () => button("确认变更"))
+  button("确认变更")!.click()
+  await check("rollback", () => button("停用") && document.body.textContent?.includes("已恢复原配置") && document.body.textContent.includes("已生效 · 版本 1"))
+  document.querySelector<HTMLButtonElement>('button[aria-label="删除规则 已有.exe"]')!.click()
+  await check("delete", () => button("删除"))
+  button("删除")!.click()
+  await check("impact", () => button("确认变更") && document.body.textContent?.includes("没有上级规则时恢复原路径"))
+  snapshot = { ...config, revision: 2, sequence: 4, protectionLost: lost }
+  document.dispatchEvent(new Event("visibilitychange"))
+  await check("protection lost", () => button("重试清理") && !document.body.textContent?.includes("已阻止") && button("添加规则")!.disabled)
+  button("重试清理")!.click()
+  await check("clean", () => !document.querySelector("[role=dialog]") && !button("重试清理") && document.body.textContent?.includes("已完成清理") && !button("添加规则")!.disabled)
+  snapshot = { ...config, revision: 2, sequence: 6, canEnable: true, vaultAvailable: true }
+  document.dispatchEvent(new Event("visibilitychange"))
+  const tab = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")).find(el => el.textContent?.includes(label))!
+  tab("代理服务器").click()
+  const editProxy = () => document.querySelector<HTMLButtonElement>('button[aria-label="编辑代理 Office"]')
+  await check("edit proxy", editProxy)
+  editProxy()!.click()
+  await check("login option", () => document.querySelector("#edit input[type=checkbox]"))
+  document.querySelector<HTMLInputElement>("#edit input[type=checkbox]")!.click()
+  const pass = () => document.querySelector<HTMLInputElement>("#edit input[type=password]")
+  await check("masked", () => pass() && document.body.textContent?.includes("在本机安全记住密码"))
+  document.querySelector<HTMLInputElement>("#edit input[name=username]")!.value = "fixture"
+  pass()!.value = "fixture-login"
+  document.querySelectorAll<HTMLInputElement>("#edit input[type=checkbox]")[1].click()
+  await check("remember checked", () => document.querySelectorAll<HTMLInputElement>("#edit input[type=checkbox]")[1].checked)
+  button("保存")!.click()
+  await check("credential confirmation", () => button("返回") && logins === 1 && !document.body.textContent?.includes("fixture-login"))
+  button("返回")!.click()
+  await check("return clears secret", () => button("保存") && pass()?.value === "")
+  pass()!.value = "fixture-login"
+  button("保存")!.click()
+  await check("second credential confirmation", () => button("确认变更") && logins === 2)
+  button("确认变更")!.click()
+  await check("login saved", () => logins === 3 && !pass() && document.body.textContent?.includes("已记住"))
+  editProxy()!.click()
+  await check("never prefills password", () => pass()?.value === "" && document.body.textContent?.includes("清除已有密码"))
+  await check("credential layout", () => {
+    const dialog = document.querySelector<HTMLElement>("[role=dialog]")!
+    return dialog.scrollWidth <= dialog.clientWidth + 1 && dialog.clientHeight <= innerHeight
+  })
+  snapshot = { ...config, revision: 4, sequence: 8, canEnable: true, proxies: [{ ...config.proxies[0], name: "Remote update" }] }
+  document.dispatchEvent(new Event("visibilitychange"))
+  await check("new revision", () => document.querySelector('button[aria-label="编辑代理 Remote update"]'))
+  button("保存")!.click()
+  await check("reject stale editor", () => !pass() && logins === 3 && document.body.textContent?.includes("配置或确认信息已变化"))
+  await emit("confirm-exit", { token: "token", affected: ["C:/Apps/Alpha.exe"] })
+  await check("prompt", () => button("确认退出") && document.querySelector('[aria-label="受影响应用"]')?.textContent?.includes("Alpha.exe") && document.body.textContent?.includes("30 秒后中断"))
+  button("取消")!.click()
+  await check("cancel exit", () => !document.querySelector("[role=dialog][data-open]") && exits.join() === "shown,cancel")
+  await emit("confirm-exit", { token: "token", affected: ["C:/Apps/Alpha.exe"] })
+  await check("second prompt", () => exits.at(-1) === "shown" && document.querySelector("[role=dialog][data-open]"))
+  button("确认退出")!.click()
+  await check("confirm", () => exits.join() === "shown,cancel,shown,confirm")
+  await emit("exit-progress", 19)
+  await check("deadline", () => document.body.textContent?.includes("19 秒内关闭"))
+  await emit("exit-progress", 0)
+  await check("retry cleanup", () => button("重试清理") && document.querySelector('[aria-label="受影响应用"]')?.textContent?.includes("Alpha.exe"))
+  button("重试清理")!.click()
+  await check("retry error", () => !button("确认退出") && document.querySelector('[role=dialog][data-open] [role=alert]')?.textContent?.includes("未能重试清理"))
+  button("重试清理")!.click()
+  await check("retry requested", () => exits.slice(-2).join() === "request,request")
+}
+
+run().then(() => document.title = "PASS", e => document.title = "FAIL " + e.message)

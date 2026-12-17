@@ -1,0 +1,9 @@
+ARG BASE=docker.io/library/python:3.12-slim-bookworm
+FROM ${BASE}
+RUN if ! command -v python3 >/dev/null; then extra=python3; fi && \
+    sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources && \
+    apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 update && \
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=20 install -y --no-install-recommends libnss-resolve systemd-resolved $extra && \
+    sed -i 's/^hosts:.*/hosts: resolve/' /etc/nsswitch.conf && \
+    printf '%s\n' '[Resolve]' 'DNS=127.0.0.1:1053' 'FallbackDNS=' 'DNSStubListener=no' 'LLMNR=no' 'MulticastDNS=no' 'DNSSEC=no' 'Cache=yes' 'CacheFromLocalhost=yes' > /etc/systemd/resolved.conf
+USER systemd-resolve

@@ -1,5 +1,18 @@
+use crate::vault::References;
 use proxy_core::model::{Config, Error};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Default)]
+struct OnDisk {
+    #[serde(flatten)]
+    config: Config,
+    #[serde(
+        rename = "credentialRefs",
+        default,
+        skip_serializing_if = "References::is_empty"
+    )]
+    references: References,
+}
 use std::{
     fs::{self, File},
     io::{ErrorKind, Write},
@@ -16,9 +29,28 @@ pub enum Problem {
     Busy,
     Corrupt,
     StorageFailed,
+    ReleaseFailed,
+    ApplyFailed,
+    PermissionDenied,
+    ListenerUnavailable,
+    Unsupported,
+    RolledBack,
+    CredentialRequired,
+    InvalidPassword,
+    VaultUnavailable,
+    AttributionUnavailable,
     StaleRevision,
     InvalidSelection,
+    MissingSelection {
+        selection_id: String,
+    },
+    MissingApp,
     PickerUnavailable,
+    ScanFailed,
+    #[cfg(windows)]
+    InvalidFolder,
+    #[cfg(windows)]
+    FolderLimit,
     InvalidInput {
         field: Error,
     },
@@ -37,8 +69,21 @@ impl From<Error> for Problem {
     }
 }
 
+pub struct Staged {
+    tmp: PathBuf,
+    references: References,
+    pub config: Config,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.tmp);
+    }
+}
+
 pub struct Store {
     _lock: File,
+    pub references: References,
     path: PathBuf,
     pub config: Config,
 }
@@ -58,20 +103,37 @@ impl Store {
             _ => Problem::StorageFailed,
         })?;
         let path = dir.join("config.json");
-        let config = match fs::read(&path) {
-            Ok(data) => serde_json::from_slice::<Config>(&data).map_err(|_| Problem::Corrupt)?,
-            Err(err) if err.kind() == ErrorKind::NotFound => Config::default(),
+        let OnDisk { config, references } = match fs::read(&path) {
+            Ok(data) => serde_json::from_slice::<OnDisk>(&data).map_err(|_| Problem::Corrupt)?,
+            Err(err) if err.kind() == ErrorKind::NotFound => OnDisk::default(),
             Err(_) => return Err(Problem::StorageFailed),
         };
         config.validate().map_err(|_| Problem::Corrupt)?;
+        let mut unique = std::collections::HashSet::new();
+        for (id, key) in &references {
+            if !config
+                .proxies
+                .iter()
+                .any(|p| &p.id == id && p.auth != proxy_core::model::Auth::None)
+                || !uuid::Uuid::parse_str(key).is_ok_and(|v| v.to_string() == *key)
+                || !unique.insert(key)
+            {
+                return Err(Problem::Corrupt);
+            }
+        }
         Ok(Self {
+            references,
             _lock: lock,
             path,
             config,
         })
     }
 
-    pub fn commit(&mut self, next: Config) -> Result<(), Problem> {
+    pub(crate) fn credential_journal(&self) -> PathBuf {
+        self.path.with_file_name("credential-refs")
+    }
+
+    pub fn stage(&self, next: Config, references: References) -> Result<Staged, Problem> {
         next.validate()?;
         if next.revision != self.config.revision + 1 {
             return Err(Problem::StaleRevision);
@@ -86,15 +148,32 @@ impl Store {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
+        let file_config = OnDisk {
+            config: next,
+            references,
+        };
+        let data = serde_json::to_vec_pretty(&file_config).map_err(|_| Problem::StorageFailed)?;
         let mut file = opts.open(&tmp).map_err(|_| Problem::StorageFailed)?;
-        let data = serde_json::to_vec_pretty(&next).map_err(|_| Problem::StorageFailed)?;
         let result = file.write_all(&data).and_then(|_| file.sync_all());
         drop(file);
-        if result.and_then(|_| fs::rename(&tmp, &self.path)).is_err() {
+        if result.is_err() {
             let _ = fs::remove_file(&tmp);
             return Err(Problem::StorageFailed);
         }
-        self.config = next;
+        Ok(Staged {
+            tmp,
+            config: file_config.config,
+            references: file_config.references,
+        })
+    }
+
+    pub fn publish(&mut self, mut staged: Staged) -> Result<(), Problem> {
+        if staged.config.revision != self.config.revision + 1 {
+            return Err(Problem::StaleRevision);
+        }
+        fs::rename(&staged.tmp, &self.path).map_err(|_| Problem::StorageFailed)?;
+        self.config = std::mem::take(&mut staged.config);
+        self.references = std::mem::take(&mut staged.references);
         Ok(())
     }
 }

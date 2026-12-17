@@ -50,13 +50,58 @@ run = "cargo test --workspace --locked"
 description = "Render local configuration and preview components"
 run = "pnpm exec node --test tests/config-ui.test.mjs"
 
+[tasks.test-browser]
+description = "Exercise the application list with synthetic data in an isolated Chromium profile"
+run = "pnpm exec node tests/applications.browser.mjs"
+
 [tasks.test-fixtures]
 description = "Calibrate local test applications using loopback only"
 run = "python -B tests/fixtures/baseline.py"
 
+[tasks.measure]
+description = "Measure median and p95 matching and impact latency"
+run = "cargo run --release --locked -p proxy-core --example measure"
+
+[tasks.probe]
+description = "Build and run the native read-only platform preflight"
+run = "python -B native/probe.py"
+
+[tasks.test-windows-desktop]
+description = "Check Windows WebView2 selection and restart in a disposable profile"
+depends = ["build"]
+run = "pwsh -NoProfile -NonInteractive -File tests/fixtures/windows_desktop.ps1"
+
+[tasks.test-windows-owners]
+description = "Check kernel endpoint owners and WFP application IDs of loopback test processes"
+run = "python -B native/probe.py --windows-fixture"
+
+[tasks.test-windows-dns]
+description = "Measure the source of Windows DNS Client queries directed at a loopback fixture"
+run = "python -B tests/fixtures/windows_dns.py"
+
 [tasks.test-linux]
 description = "Run portable Rust and loopback tests in isolated Podman containers"
 run = "python -B tests/fixtures/linux.py"
+
+[tasks.test-linux-desktop]
+description = "Build the complete Tauri workspace and check app selection in an isolated virtual Linux desktop"
+run = "python -B tests/fixtures/desktop.py"
+
+[tasks.test-linux-resolve]
+description = "Compare systemd-resolved and isolated per-caller NSS paths"
+run = "python -B tests/fixtures/linux.py --resolver"
+
+[tasks.test-linux-nss]
+description = "Test two selected NSS callers alongside a real shared resolver in a private container"
+run = "python -B tests/fixtures/linux.py --paired"
+
+[tasks.test-linux-cgroup]
+description = "Test per-process TCP, UDP, DNS and cgroup cleanup on isolated Podman loopback"
+run = "python -B native/cgroup_lab.py"
+
+[tasks.test-linux-cgroup-users]
+description = "Verify user isolation for two instances of the same program inside the offline cgroup fixture"
+run = "python -B native/cgroup_lab.py --users"
 
 [tasks.build]
 description = "Build the release executable without packaging"
