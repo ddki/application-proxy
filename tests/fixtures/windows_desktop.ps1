@@ -95,9 +95,17 @@ function Test-Window([bool]$restart) {
             @($window.FindAll($descendants, $all) | Where-Object { $_.Current.Name -like '编辑规则 *' }).Count -eq 2
         }
         $names = $window.FindAll($descendants, $all) | ForEach-Object { $_.Current.Name }
-        if (!($names -like '仅配置模式*') -or $names -contains '启用') { throw 'Unexpected system capability' }
+        if (!($names -like '仅通过本工具启动*') -or $names -contains '启用') { throw 'Unexpected system capability' }
+        if (!$restart) {
+            $pin = $names | Where-Object { $_ -like '固定到快速启动 *' } | Select-Object -First 1
+            if (!$pin) { throw 'Pin action missing' }
+            Invoke-Widget $pin
+            $null = Wait-ForUi 'persisted shortcut' {
+                (Get-Content -LiteralPath $configFile -Encoding UTF8 -Raw | ConvertFrom-Json).shortcuts.Count -eq 1
+            }
+        }
         $saved = Get-Content -LiteralPath $configFile -Encoding UTF8 -Raw | ConvertFrom-Json
-        if ($saved.rules.Count -ne 2 -or $saved.proxies.Count -ne 1 -or
+        if ($saved.shortcuts.Count -ne 1 -or $saved.rules.Count -ne 2 -or $saved.proxies.Count -ne 1 -or
             $saved.rules[0].app.appKey -eq $saved.rules[1].app.appKey -or
             ($saved.rules | Where-Object { $_.proxyId -ne $saved.proxies[0].id })) { throw 'Invalid saved rules' }
         $cacheFile = Join-Path $cacheDir 'applications-v1.json'

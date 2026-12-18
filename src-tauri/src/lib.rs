@@ -4,6 +4,7 @@ pub mod dns;
 pub mod forward;
 #[cfg(test)]
 mod forward_tests;
+mod launcher;
 mod native_vault;
 pub mod platform;
 mod selection;
@@ -41,6 +42,8 @@ pub fn run() {
             commands::request_exit,
             commands::proxy_snapshot,
             commands::pick_application,
+            commands::launch_application,
+            commands::update_shortcuts,
             commands::scan_applications,
             commands::save_proxy,
             commands::save_rule,

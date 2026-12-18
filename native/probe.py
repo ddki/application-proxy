@@ -11,7 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def windows_build(source, work):
+def windows_build(source, work, *, stdout=None):
     vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
     root = subprocess.check_output([
         vswhere, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
@@ -26,7 +26,8 @@ def windows_build(source, work):
                'cl.exe /nologo /std:c++17 /W4 /WX /EHsc /Fe:probe.exe "%AP_PROBE%" fwpuclnt.lib')
     script = Path(work) / "build.cmd"
     script.write_text("@echo off\n" + command + "\n", encoding="ascii")
-    subprocess.run([os.environ["ComSpec"], "/d", "/c", "build.cmd"], env=env, cwd=work, check=True)
+    subprocess.run([os.environ["ComSpec"], "/d", "/c", "build.cmd"], env=env, cwd=work,
+                   stdout=stdout, check=True)
 
 
 def windows_fixture(work):

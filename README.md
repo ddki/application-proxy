@@ -1,32 +1,44 @@
 # Application Proxy
 
-基于 Tauri 2 的桌面应用。当前版本可以在本机保存 HTTP、SOCKS5 代理和按应用配置的规则。**规则尚不能启用，所有应用仍按原来的网络设置联网。** 故障时阻止连接的选项也尚未提供实际保护。
+基于 Tauri 2 的桌面应用。**仅在从 Application Proxy 启动应用时传入代理设置。** 直接从开始菜单、桌面快捷方式或原程序打开，不会触发本工具的规则。不会改写系统代理、浏览器安装目录、已有快捷方式或默认浏览器配置。
 
-在桌面端添加代理后，打开「添加规则」，在自动扫描的应用列表中勾选多个程序。按名称或路径搜索时会保留其他已选项。可用「选择文件」补充未列出的应用。核对完整路径，移除不需要的项，选择代理和故障策略后保存。每个应用各有一条可独立编辑的规则。已有规则会提示并跳过，可在列表中展开「查看原规则」。如果保存前有程序失效，整批都不会写入。界面会指出失效的程序、重新扫描并保留其他勾选，请核对后再次保存。
+首次使用时点击「添加代理」。保存后，在「应用规则」中点击「添加规则」，或直接从「代理服务器」中的某一行添加规则，自动选中对应的代理。列表较长时按 Ctrl+K 或 ⌘K 聚焦搜索，按 Esc 清空筛选。点击规则右侧的播放图标即可按规则启动，图钉可将它固定到「快速启动」。
+
+「快速启动」支持多选、搜索和一键启动。没有规则的图标按原方式启动。点击「编辑」再选择图标即可移除快捷项，原程序和代理规则都会保留。
+
+### 启动范围
+
+- Firefox 和 Nightly 私密浏览使用独立配置。Windows 选择 `private_browsing.exe` 时，工具会启动同目录的 `firefox.exe` 并启用隐私模式。Chrome、Edge、Brave 和 Chromium 使用独立用户目录及代理参数。Windows 上这些配置位于 `%LOCALAPPDATA%\dev.application-proxy.desktop\launch-profiles`。同一路径和代理配置会复用独立目录。
+- 其他程序只收到本次启动的 HTTP_PROXY、HTTPS_PROXY、ALL_PROXY 及小写变量。忽略环境变量或复用现有进程的应用可能直接联网。该模式不保证全部 TCP、UDP 或 DNS 流量都走代理。
+- 启动前检查 HTTP 端口能否连接，或检查 SOCKS5 协商与认证。检查失败时，每条规则可选「取消启动」或「常规启动」。常规启动可能直连。启动后网络故障由目标程序处理。退出本工具不会强制关闭目标程序，需彻底退出目标程序后再从外部打开，以免复用已有进程。
+
+在应用列表中可同时勾选多个程序。按名称或路径搜索时会保留其他已选项。可用「选择文件」补充未列出的应用。核对完整路径，移除不需要的项，选择代理和故障策略后保存。每个应用各有一条可独立编辑的规则。已有规则会提示并跳过，可在列表中展开「查看原规则」。如果保存前有程序失效，整批都不会写入。界面会指出失效的程序、重新扫描并保留其他勾选，请核对后再次保存。
 
 Windows 的「添加规则」支持程序图标和「扫描目录」。搜索框会自动获得焦点，输入名称或路径即可筛选。默认扫描开始菜单和 App Paths，还可通过系统选择器添加最多 8 个本机固定磁盘上的文件夹。每个目录向下查找两层，跳过重解析点。附加目录合计最多检查 12,000 项，整个列表最多收录 1,000 个程序。移除目录不会删除已保存的规则。
 
 首次启动会在后台读取应用列表，之后在内存中复用。Windows 将目录设置保存在 `%APPDATA%\dev.application-proxy.desktop\scan-folders.json`，程序名称、路径和图标缓存在 `%LOCALAPPDATA%\dev.application-proxy.desktop\applications-v1.json`，有效期为 24 小时。安装新应用后可点击搜索框右侧的刷新按钮。退出后可删除缓存文件，下次运行会重建。规则页支持按应用、程序路径、代理名称和地址搜索。
 
-Windows 文件选择使用系统 Windows PowerShell 和 Windows Forms，macOS 使用系统选择面板，Linux 使用 Zenity。应用列表来自 Windows 开始菜单和 App Paths、macOS 应用目录或 Linux 桌面启动项。扫描不会启动这些应用。关闭窗口、使用退出菜单或点击右上角退出按钮都需要确认。Windows 和 Linux 还可按 Ctrl+Q。需要认证时目前只记录账号，不接收密码。浏览器预览不读写本机配置。详见[验证记录](specs/002-per-app-proxy/validation.md)。
+Windows 文件选择使用系统 Windows PowerShell 和 Windows Forms，macOS 使用系统选择面板，Linux 使用 Zenity。应用列表来自 Windows 开始菜单和 App Paths、macOS 应用目录或 Linux 桌面启动项。扫描不会启动这些应用。关闭窗口、使用退出菜单或点击右上角退出按钮都需要确认。Windows 和 Linux 还可按 Ctrl+Q。启用账号密码后，默认只保留本次密码，可选择在系统凭据库记住。Windows 的认证启动会在回环地址临时开放 SOCKS5 端口，由系统核对连接属于此次启动的进程或其子进程，再与上游进行 SOCKS5 认证或 HTTP CONNECT Basic 认证。HTTP 登录在首次隧道请求时完成。需要认证时请保持本工具运行，目标主进程或本工具退出后转发停止。其他平台尚未提供认证启动。浏览器预览不读写本机配置。详见[验证记录](specs/002-per-app-proxy/validation.md)。
 
 ## 支持范围和恢复
 
 在「添加规则」中勾选程序。「全选结果」只勾选当前搜索范围内可用的应用。点击「已选」可集中核对完整路径，再次点击「显示全部」返回列表。「清空」只清除未保存的选择。选错代理时可以逐条修改，批量创建不会覆盖已有规则。
 
-| 平台 | 当前验证 | 启用系统接管前所需条件 |
+| 平台 | 当前验证 | 早期系统接管研究条件（启动模式无需） |
 | --- | --- | --- |
-| Windows | 本地扫描、配置和桌面构建 | 受限 WFP 组件、匹配的 WDK 和正常驱动签名、授权与清理验证 |
+| Windows | 程序扫描、桌面操作、Nightly 启动和未签名构建 | 受限网络组件、必要驱动可正常加载、逐应用 DNS 归属、授权与清理验证 |
 | macOS | 尚未在实机验证 | 宿主与 Network Extension 同团队签名、相应授权、系统批准、公证及非托管设备验证 |
 | Linux | 容器内桌面构建、扫描多选与重启、系统解析对照和临时 cgroup 链接 | 目标桌面、cgroup v2、受限助手权限、实际解析服务及发行包签名验证 |
 
-当前版本仅记录故障策略。启用功能通过验收后，「阻止新连接」才会在代理故障时阻止受影响的请求，「恢复原有联网方式」可能允许直接联网。选择阻止策略也无法在系统接管失效时提供保护。请勿依赖当前版本隔离流量。配置文件中含程序位置、代理地址和可选账号，备份时请妥善保管。浏览器预览不扫描、不保存、不启用规则。
+请勿依赖当前版本隔离流量。配置文件中含程序位置、代理地址和可选账号，备份时请妥善保管。浏览器预览不扫描、不保存、不启用规则。
 
 关闭所有实例后再恢复配置。默认文件为 Windows 的 `%APPDATA%\dev.application-proxy.desktop\config.json`、macOS 的 `~/Library/Application Support/dev.application-proxy.desktop/config.json` 或 Linux 的 `${XDG_CONFIG_HOME:-~/.config}/dev.application-proxy.desktop/config.json`。配置损坏时先保留原文件，再恢复此前备份或将损坏文件改名以重新开始。当前未打包版可在退出后移除可执行文件，按需另行移除该应用的配置文件。没有随本版本安装的网络驱动、扩展或常驻服务。请勿重置其他应用或系统的代理设置。
 
 ## 启动
 
 先安装 [mise](https://mise.jdx.dev/) 和 [Tauri 对应平台的构建依赖](https://v2.tauri.app/start/prerequisites/)。Windows 需要 MSVC C++ 工具链与 WebView2，macOS 需要 Xcode 命令行工具，Linux 需要 WebKitGTK 等开发包。
+
+Windows 桌面开发、运行、打包及本仓库的用户态实验均无需 WDK。实验需要 Visual Studio C++ Build Tools 和 Windows SDK。若自行编译 WFP 内核驱动，在驱动构建环境准备匹配的 WDK 即可。使用已有签名驱动时，仍须验证其是否满足[按应用接管要求](native/windows/probe.md)。
 
 在仓库根目录查看 `mise.toml` 后运行以下命令。
 
@@ -49,10 +61,15 @@ mise run dev
 | `mise run test` | 执行 Rust 工作区测试，含 HTTP、SOCKS5、UDP 和 DNS 的回环路径与故障计数 |
 | `mise run test-ui` | 检查预览、配置表单、状态刷新与超时 |
 | `mise run test-browser` | 用隔离浏览器和合成数据验证多选、失效重选、规则切换、密码表单、清理和退出确认。可用 TEST_BROWSER 指定可执行文件。Windows 优先使用已安装的 Playwright Chromium，其次使用 Edge |
+| `mise run test-windows-nightly` | 使用 Windows 本机 Playwright Firefox、临时独立配置和回环 HTTP、SOCKS5 代理验证实际请求，需要已安装该浏览器 |
 | `mise run test-windows-desktop` | 在 Windows 上用独立配置构建并运行 WebView2 测试窗口，验证真实扫描多选、保存、关窗取消、确认退出和重启读回。需要 PowerShell 7.3 以上及至少两个可扫描的应用。不会启动选中应用 |
+| `mise run bundle` | 在 Windows 下生成未签名的 `target/windows/application-proxy.exe`、`application-proxy.msi` 和安装包 SHA-256 文件。无需证书。当前仅含桌面配置功能 |
+| `mise run verify-package` | 独立核对 Windows 安装包摘要、版本、内嵌程序和两份文件的未签名状态，不重新构建或安装 |
+| `mise run test-windows-msi` | 执行 Windows 打包和验包，确认修改过的 MSI 副本会被拒绝 |
 | `mise run probe` | 编译并运行当前系统的只读接入检查，不申请系统接管权限 |
 | `mise run test-windows-owners` | 对照 Windows 回环 TCP、UDP 的进程归属、父子关系及 WFP 程序标识 |
 | `mise run test-windows-dns` | 使用临时 IPv6 回环解析器观察 Windows DNS Client 的发包进程，需满足 [Windows 实验条件](native/windows/probe.md) |
+| `mise run test-windows-dns-paths` | 三个协作进程通过 Windows 系统解析接口查询，核对 HTTP、SOCKS5 与对照路径的结果及切换时的缓存行为 |
 | `mise run measure` | 测量 1、100 和 1,000 条规则的匹配与变更影响计算耗时 |
 | `mise run test-fixtures` | 在 IPv4 和 IPv6 回环地址校验测试程序及子进程的 TCP 和 UDP 收发 |
 | `mise run test-linux` | 用 Podman 离线验证 Linux 核心、配置、回环收发、30 秒退出时限和系统 DNS 基线 |
@@ -64,7 +81,7 @@ mise run dev
 | `mise exec -- cargo test --locked -p application-proxy --lib real_exit_deadline -- --ignored --nocapture` | 单独实测本机回环 HTTP 隧道从确认退出到强制关闭的时间 |
 | `mise run build` | 生成当前平台的发布版可执行文件，不生成安装包 |
 
-默认构建目录为 `target/release/`。设置了 `CARGO_TARGET_DIR` 时，使用该目录的 `release/` 子目录。分发前请确认 `src-tauri/tauri.conf.json` 中的应用标识及签名配置。
+默认构建目录为 `target/release/`。设置了 `CARGO_TARGET_DIR` 时，使用该目录的 `release/` 子目录。Windows 桌面包不签名，安装时可能显示未知发布者。随包摘要用于检测文件变化，无法证明发布者身份。
 
 ## Linux 容器测试
 

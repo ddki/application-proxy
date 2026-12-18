@@ -164,3 +164,68 @@ fn loopback_owners() {
     assert_eq!(socks.site.hits.read(), socks.attempts.read());
     std::fs::File::create_new(dir.join("owners-passed")).unwrap();
 }
+
+// The synthetic callers explicitly select an endpoint. Its index selects a
+// fixture path, never a trusted identity for arbitrary Windows DNS traffic.
+#[test]
+#[ignore = "requires Windows DNS Client and five free loopback endpoints"]
+fn cooperative_dns_paths() {
+    use std::process::Stdio;
+    let http = Path::new(11, Kind::Http, false);
+    let socks = Path::new(12, Kind::Socks5, false);
+    let lab = Lab::new(&http, &socks, false);
+    let routes = Routes::confirmed(&lab.config, &instance(9), 1).unwrap();
+    let resolver = Endpoint::host("192.0.2.1", 53).unwrap();
+    let script =
+        Directory::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/windows_dns_paths.py");
+    let mut child = Command::new("python")
+        .arg("-B")
+        .arg(script)
+        .arg("--protocol-lab")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdout.take().unwrap();
+    let mut output = child.stdin.take().unwrap();
+    let mut route = [0u8; 1];
+    while input.read(&mut route).unwrap() == 1 {
+        let app = match route[0] {
+            1 | 5 => 0,
+            2 | 4 => 1,
+            3 => 2,
+            _ => panic!("unexpected DNS endpoint"),
+        };
+        let mut size = [0; 2];
+        input.read_exact(&mut size).unwrap();
+        let mut query = vec![0; u16::from_be_bytes(size) as usize];
+        assert!((12..=512).contains(&query.len()));
+        input.read_exact(&mut query).unwrap();
+        let flow = routes.select(&lab.apps[app], Dns, &resolver).unwrap();
+        let dial = |p: &Proxy| Ok(connect((std::net::Ipv4Addr::LOCALHOST, p.port).into()));
+        let answer = match flow
+            .query(&query, dial, None, || Ok(lab.original.resolve(&query)))
+            .unwrap()
+        {
+            Channel::Proxied(answer) => answer.packet().to_vec(),
+            Channel::Original(answer) => answer,
+            _ => panic!("unexpected DNS fallback"),
+        };
+        output
+            .write_all(&(answer.len() as u16).to_be_bytes())
+            .unwrap();
+        output.write_all(&answer).unwrap();
+    }
+    assert!(child.wait().unwrap().success());
+    for path in [&http, &socks] {
+        assert_eq!(path.attempts.read(), path.site.hits.read());
+        assert!(path.attempts.read()[2] >= 40);
+    }
+    assert!(lab.original.hits.read()[2] >= 30);
+    println!(
+        "DNS received HTTP/SOCKS5/original: {}/{}/{}",
+        http.site.hits.read()[2],
+        socks.site.hits.read()[2],
+        lab.original.hits.read()[2]
+    );
+}

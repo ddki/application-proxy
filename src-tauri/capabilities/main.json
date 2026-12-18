@@ -8,6 +8,8 @@
     "allow-request-exit",
     "allow-proxy-snapshot",
     "allow-pick-application",
+    "allow-launch-application",
+    "allow-update-shortcuts",
     "allow-scan-applications",
     "allow-save-proxy",
     "allow-save-rule",

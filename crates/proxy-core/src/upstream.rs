@@ -214,12 +214,42 @@ fn http_exchange(
     Err(Failure::Connect)
 }
 
+/// Read the destination of a SOCKS5 client after method negotiation.
+pub fn read_socks_connect(stream: &mut impl Read) -> Result<Endpoint, Failure> {
+    if read::<3>(stream)? != [5, 1, 0] {
+        return Err(Failure::Unsupported);
+    }
+    let target = Endpoint::decode(stream)?;
+    target.validate()?;
+    Ok(target)
+}
+
 fn socks(
     stream: &mut (impl Read + Write),
     command: u8,
     target: &Endpoint,
     login: Option<Credentials<'_>>,
 ) -> Result<Endpoint, Failure> {
+    socks_login(stream, login)?;
+    let mut request = vec![5, command, 0];
+    target.encode(&mut request);
+    stream
+        .write_all(&request)
+        .and_then(|_| stream.flush())
+        .map_err(|_| Failure::Connect)?;
+    match read(stream)? {
+        [5, 0, 0] => Endpoint::decode(stream),
+        [5, 7 | 8, 0] => Err(Failure::Unsupported),
+        [5, 1, 0] => Err(Failure::Connect),
+        [5, _, 0] => Err(Failure::Target),
+        _ => Err(Failure::Connect),
+    }
+}
+
+pub fn socks_login(
+    stream: &mut (impl Read + Write),
+    login: Option<Credentials<'_>>,
+) -> Result<(), Failure> {
     if let Some(auth) = &login
         && (!(1..=255).contains(&auth.user.len()) || !(1..=255).contains(&auth.password.len()))
     {
@@ -249,19 +279,7 @@ fn socks(
             return Err(Failure::Login);
         }
     }
-    let mut request = vec![5, command, 0];
-    target.encode(&mut request);
-    stream
-        .write_all(&request)
-        .and_then(|_| stream.flush())
-        .map_err(|_| Failure::Connect)?;
-    match read(stream)? {
-        [5, 0, 0] => Endpoint::decode(stream),
-        [5, 7 | 8, 0] => Err(Failure::Unsupported),
-        [5, 1, 0] => Err(Failure::Connect),
-        [5, _, 0] => Err(Failure::Target),
-        _ => Err(Failure::Connect),
-    }
+    Ok(())
 }
 
 pub fn socks_connect(stream: &mut (impl Read + Write), target: &Endpoint) -> Result<(), Failure> {

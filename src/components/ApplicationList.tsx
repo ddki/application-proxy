@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react"
 import { AppWindow, FolderOpen, FolderPlus, RefreshCw, Search, Settings2, X } from "lucide-react"
+import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import {
   address, filterApplications, mergeApplications, scanApplications, useApplicationCatalog,
@@ -15,7 +16,7 @@ export function ProgramIcon({ icon }: { icon?: string }) {
 
 interface ListProps {
   selected: Selection[]
-  rules: Rule[]
+  rules: (Rule | Pick<Rule, "app">)[]
   proxies?: ProxyConfig[]
   disabled: boolean
   onChange: (items: Selection[]) => void
@@ -34,10 +35,10 @@ export function ApplicationList({ items, selected, rules, proxies = [], disabled
       {items.map(item => {
         const { app, label } = item
         const rule = existing.get(app.appKey)
-        const proxy = rule && byId.get(rule.proxyId)
+        const proxy = rule && "proxyId" in rule && byId.get(rule.proxyId)
         return <li key={app.appKey} className="relative">
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted/70 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring has-checked:bg-primary/5 has-disabled:cursor-default has-disabled:opacity-60">
-            <input type="checkbox" className="size-4 shrink-0 accent-primary" disabled={disabled || !!rule}
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted/70 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring has-checked:bg-primary/8 has-checked:text-primary has-disabled:cursor-default has-disabled:opacity-60">
+            <input type="checkbox" className="size-4 shrink-0 cursor-pointer disabled:cursor-default" disabled={disabled || !!rule}
               checked={checked.has(app.appKey)} onChange={({ currentTarget }) => {
                 // In the selected-only view the focused row is about to disappear.
                 if (!currentTarget.checked && focusOnEmpty && currentTarget === document.activeElement) {
@@ -54,12 +55,12 @@ export function ApplicationList({ items, selected, rules, proxies = [], disabled
               <span className="block truncate text-sm font-medium">{label ?? app.displayName}</span>
               <span className={`mt-0.5 block text-xs leading-4 text-muted-foreground ${focusOnEmpty ? "break-all" : "truncate"}`}>{app.location}</span>
             </span>
-            {rule && <span className="text-xs">已有规则</span>}
+            {rule && <span className="text-xs">{"proxyId" in rule ? "已有规则" : "已添加"}</span>}
           </label>
           {rule && proxy && <details className="px-3 pb-2 pl-10 text-xs leading-5">
             <summary className="cursor-pointer text-primary">查看原规则</summary>
             <div className="break-all">{proxy.name} · {proxy.kind.toUpperCase()} · {address(proxy)}</div>
-            <div>{rule.onFailure === "restore" ? "故障时恢复原路径，可能直接联网" : "故障时阻止新连接"}</div>
+            <div>{rule.onFailure === "restore" ? "检查失败时常规启动，可能直接联网" : "检查失败时取消启动"}</div>
           </details>}
         </li>
       })}
@@ -109,15 +110,15 @@ export function ApplicationPicker({ selected, rules, proxies, onChange, onPick, 
         </div>)}
         <p className="text-muted-foreground">列表在本机缓存 24 小时，可随时刷新。</p>
       </div>}
-      <div className="overflow-hidden rounded-xl border">
+      <div className="overflow-hidden rounded-lg border">
         <div className="flex items-center gap-2 border-b px-3 focus-within:border-primary focus-within:bg-primary/5">
           <Search className="size-4 text-muted-foreground" />
-          <input type="search" placeholder="搜索应用名称或路径" aria-label="搜索应用名称或路径"
-            className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none"
+          <Input type="search" autoFocus placeholder="搜索应用名称或路径" aria-label="搜索应用名称或路径"
+            className="h-9 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
             value={query} onChange={event => setQuery(event.target.value)}
             onKeyDown={event => { if (event.key === "Enter") event.preventDefault() }} />
           {query && <button type="button" aria-label="清除搜索" onClick={() => setQuery("")}><X className="size-4" /></button>}
-          <span className="text-xs tabular-nums text-muted-foreground">{visible.length}</span>
+          <span className="text-xs tabular-nums text-muted-foreground">{visible.length} 项</span>
           <Button type="button" size="icon" variant="ghost" aria-label="重新扫描" title="重新扫描"
             disabled={disabled || loading} onClick={() => void scanApplications({ kind: "refresh" })}>
             <RefreshCw className={loading ? "animate-spin" : ""} />

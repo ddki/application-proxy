@@ -71,6 +71,19 @@ description = "Check Windows WebView2 selection and restart in a disposable prof
 depends = ["build"]
 run = "pwsh -NoProfile -NonInteractive -File tests/fixtures/windows_desktop.ps1"
 
+[tasks.bundle]
+description = "Build the unsigned Windows desktop EXE and MSI"
+run = "pwsh -NoProfile -NonInteractive -File scripts/package-windows.ps1"
+
+[tasks.verify-package]
+description = "Verify the existing Windows desktop package without rebuilding"
+run = "pwsh -NoProfile -NonInteractive -File scripts/package-windows.ps1 -VerifyOnly"
+
+[tasks.test-windows-msi]
+description = "Build and independently verify the unsigned desktop package"
+depends = ["bundle"]
+run = "pwsh -NoProfile -NonInteractive -File tests/fixtures/windows_msi.ps1"
+
 [tasks.test-windows-owners]
 description = "Check kernel endpoint owners and WFP application IDs of loopback test processes"
 run = "python -B native/probe.py --windows-fixture"
@@ -78,6 +91,10 @@ run = "python -B native/probe.py --windows-fixture"
 [tasks.test-windows-dns]
 description = "Measure the source of Windows DNS Client queries directed at a loopback fixture"
 run = "python -B tests/fixtures/windows_dns.py"
+
+[tasks.test-windows-dns-paths]
+description = "Check Windows per-process DNS settings and cache isolation on loopback"
+run = "cargo test --locked -p application-proxy --lib -- --ignored --exact forward_tests::paths::windows::cooperative_dns_paths --nocapture"
 
 [tasks.test-linux]
 description = "Run portable Rust and loopback tests in isolated Podman containers"
@@ -106,3 +123,7 @@ run = "python -B native/cgroup_lab.py --users"
 [tasks.build]
 description = "Build the release executable without packaging"
 run = "pnpm run tauri build --no-bundle"
+
+[tasks.test-windows-nightly]
+description = "Verify isolated Nightly HTTP and SOCKS5 launches on loopback"
+run = "cargo test --locked -p application-proxy nightly_private_browser_uses_loopback_proxy -- --ignored --nocapture"

@@ -19,7 +19,8 @@ sys.path.insert(0, str(ROOT / "native"))
 from probe import windows_build
 
 
-def check_environment():
+def check_environment(*, ipv4_paths=False):
+    servers = ",".join(f"'127.0.0.{i}'" for i in range(1, 6)) if ipv4_paths else "'::1'"
     if sys.platform != "win32" or sys.getwindowsversion().build < 22000:
         raise SystemExit("Requires Windows build 22000 or later")
     # Effective name-resolution policies can override a request's private server.
@@ -27,12 +28,12 @@ def check_environment():
     status = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command",
                              "$ErrorActionPreference='Stop'; "
                              "if (@(Get-DnsClientNrptPolicy -Effective).Count -ne 0) {exit 1}; "
-                             "if (@(Get-DnsClientServerAddress -AddressFamily IPv6 | "
-                             "Where-Object {$_.ServerAddresses -contains '::1'}).Count) {exit 3}; "
+                             "if (@((Get-DnsClientServerAddress).ServerAddresses | "
+                             f"Where-Object {{$_ -in @({servers})}}).Count) {{exit 3}}; "
                              "if ((Get-Service Dnscache).Status -ne 'Running') {exit 2}"],
                             capture_output=True, timeout=15)
     if status.returncode:
-        raise SystemExit("Requires a running DNS Client without NRPT or ::1 resolver")
+        raise SystemExit("Requires a running DNS Client without NRPT or a conflicting resolver")
 
 
 def measure(folder, sock, shared, past, probe):

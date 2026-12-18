@@ -55,7 +55,31 @@ type LoginEdit = { mode: "none" } | {
   secretAction?: "keep" | "replace" | "clear"
 }
 
+export type Shortcut = { app: Application; label?: string | null }
+export type ShortcutEdit =
+  | { kind: "add"; selectionIds: string[] }
+  | { kind: "pin"; ruleId: string }
+  | { kind: "remove"; key: string }
+
+export function updateShortcuts(revision: number, change: ShortcutEdit) {
+  return invoke<Snapshot>("update_shortcuts", { revision, change })
+}
+
+const launchMessages = {
+  direct: "已常规启动，未传入代理设置。",
+  restored: "代理检查失败，已按规则常规启动，应用可能直接联网。",
+  environment: "已传入代理环境变量。应用若忽略这些变量或复用已有进程，仍可能直接联网。",
+  firefox: "已用独立的 Firefox 配置启动，不影响原浏览器配置。",
+  chromium: "已用独立的浏览器配置启动，不影响原浏览器配置。",
+}
+
+export async function launchApplication(revision: number, key: string) {
+  const mode = await invoke<keyof typeof launchMessages>("launch_application", { request: { revision, key } })
+  return launchMessages[mode]
+}
+
 export interface Snapshot {
+  shortcuts?: Shortcut[]
   credentials?: Record<string, CredentialStatus>
   vaultAvailable?: boolean
   credentialCleanupPending?: boolean
@@ -89,6 +113,11 @@ export function address(proxy: ProxyConfig) {
 }
 
 const messages: Record<string, string> = {
+  launchFailed: "启动失败，请检查程序位置和运行权限。",
+  browserBusy: "独立浏览器窗口已打开，请先退出该实例。",
+  loginUnsupported: "启动方式暂不支持自动传递代理密码。为避免泄露密码，未启动应用。",
+  proxyUnavailable: "代理检查失败，已取消启动。请检查服务、类型、端口及登录信息。",
+  missingShortcut: "该应用已移除，请重新选择。",
   invalidName: "请填写代理名称。",
   invalidHost: "请填写有效的主机名或 IP 地址，不要包含协议、路径或端口。",
   invalidPort: "端口应为 1 到 65535 之间的整数。",

@@ -22,6 +22,8 @@ const activated = {
 const lost = { ruleIds: ["r"], reason: "attributionUnavailable", cleanupPending: true }
 const saves: string[][] = []
 const exits: string[] = []
+const launches: string[] = []
+let pins: typeof items = []
 let logins = 0
 let scans = 0
 let folders: {id: string; path: string}[] = []
@@ -38,6 +40,20 @@ mockIPC((command, args) => {
     }
     exits.push(action)
     return
+  }
+  if (command === "launch_application") {
+    const { request } = args as { request: { revision: number; key: string } }
+    if (Object.keys(request).sort().join() !== "key,revision" || request.revision !== (snapshot as typeof config).revision) throw new Error("Invalid launch")
+    launches.push(request.key)
+    return request.key === "已有" ? "firefox" : "direct"
+  }
+  if (command === "update_shortcuts") {
+    const { revision, change } = args as { revision: number; change: { kind: string; selectionIds: string[]; ruleId: string; key: string } }
+    if (change.kind === "pin" && change.ruleId === "r") pins.push(items[2])
+    else if (change.kind === "add") pins.push(...items.filter(i => change.selectionIds.includes(i.selectionId)))
+    else if (change.kind === "remove") pins = pins.filter(i => i.app.appKey !== change.key)
+    else throw new Error("Invalid edit")
+    return snapshot = { ...config, shortcuts: [...pins], revision: revision + 1, sequence: revision + 10 }
   }
   if (command === "proxy_snapshot") return snapshot
   if (command === "set_rule_enabled") {
@@ -113,11 +129,20 @@ async function check(label: string, condition: () => unknown) {
     if (condition()) return
     await wait()
   }
-  throw new Error(label + " events=" + exits.join() + " open=" + !!document.querySelector("[role=dialog][data-open]"))
+  const panel = document.querySelector('[role="tabpanel"]')
+  throw new Error(label + " viewport=" + [innerWidth, innerHeight].join("x") +
+    " panel=" + [panel?.clientWidth, panel?.scrollWidth, document.documentElement.scrollWidth, document.querySelector("footer")?.getBoundingClientRect().bottom].join(",") +
+    " events=" + exits.join() + " open=" + !!document.querySelector("[role=dialog][data-open]"))
 }
 
 async function run() {
   await check("open", () => button("添加规则"))
+  await check("desktop layout", () => {
+    const panel = document.querySelector<HTMLElement>('[role="tabpanel"]')
+    const status = document.querySelector("footer")
+    return panel && status && status.getBoundingClientRect().bottom <= innerHeight + 1 &&
+      panel.scrollWidth <= panel.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth
+  })
   const theme = () => document.querySelector<HTMLButtonElement>('button[aria-label*="主题"]')!
   const dark = () => document.documentElement.classList.contains("dark")
   const initial = dark()
@@ -127,12 +152,16 @@ async function run() {
   theme().click()
   await check("restore theme", () => dark() === initial)
   const filter = document.querySelector<HTMLInputElement>('input[aria-label="查找规则"]')!
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))
+  await check("focus shortcut", () => document.activeElement === filter)
   function typeFilter(value: string) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filter, value)
     filter.dispatchEvent(new Event("input", { bubbles: true }))
   }
   typeFilter("no-such-rule")
   await check("empty filter", () => document.body.textContent?.includes("没有匹配的规则"))
+  filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+  await check("clear filter", () => filter.value === "")
   typeFilter("office")
   await check("match proxy", () => document.querySelector('[aria-label="编辑规则 已有.exe"]'))
   typeFilter("")
@@ -151,8 +180,9 @@ async function run() {
   await check("list", () => boxes().length === 3 && boxes()[2].disabled)
   const dialog = document.querySelector<HTMLElement>("[role=dialog]")!
   await check("layout", () => dialog && dialog.scrollWidth <= dialog.clientWidth + 1)
+  await check("save stays visible", () => button("保存")!.getBoundingClientRect().bottom <= innerHeight + 1)
   const visiblePolicy = [...dialog.querySelectorAll("fieldset,select")].filter(el =>
-    el.textContent?.includes("阻止新连接") && el.getClientRects().length > 0)
+    el.textContent?.includes("取消启动") && el.getClientRects().length > 0)
   if (visiblePolicy.length !== 1) throw new Error("Expected exactly one visible failure policy")
   const original = document.querySelector<HTMLDetailsElement>("details")!
   original.querySelector("summary")!.click()
@@ -246,21 +276,40 @@ async function run() {
   await check("protection lost", () => button("重试清理") && !document.body.textContent?.includes("已阻止") && button("添加规则")!.disabled)
   button("重试清理")!.click()
   await check("clean", () => !document.querySelector("[role=dialog]") && !button("重试清理") && document.body.textContent?.includes("已完成清理") && !button("添加规则")!.disabled)
-  snapshot = { ...config, revision: 2, sequence: 6, canEnable: true, vaultAvailable: true }
+  snapshot = { ...config, revision: 2, sequence: 6, canEnable: false, vaultAvailable: true, proxies: activated.proxies }
   document.dispatchEvent(new Event("visibilitychange"))
-  const tab = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")).find(el => el.textContent?.includes(label))!
+  const tab = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button[role=tab]")).find(el => el.textContent?.includes(label))!
   tab("代理服务器").click()
   const editProxy = () => document.querySelector<HTMLButtonElement>('button[aria-label="编辑代理 Office"]')
   await check("edit proxy", editProxy)
+  const shortcut = () => document.querySelector<HTMLButtonElement>('[aria-label="为 Backup 添加规则"]')
+  await check("new rule from proxy", shortcut)
+  shortcut()!.click()
+  await check("selected proxy preset", () => document.querySelector<HTMLSelectElement>("#edit select")?.value === "other")
+  const fallback = document.querySelector<HTMLElement>('#edit [role=radio][aria-label="常规启动"]')!
+  const compactPolicy = document.querySelectorAll<HTMLSelectElement>("#edit select")[1]
+  if (fallback.getClientRects().length) fallback.closest("label")!.click()
+  else {
+    compactPolicy.value = "restore"
+    compactPolicy.dispatchEvent(new Event("change", { bubbles: true }))
+  }
+  await check("policy shared across layouts", () => fallback.getAttribute("aria-checked") === "true" && compactPolicy.value === "restore")
+  button("取消")!.click()
+  await check("cancel preset", () => !document.querySelector("[role=dialog]"))
   editProxy()!.click()
-  await check("login option", () => document.querySelector("#edit input[type=checkbox]"))
-  document.querySelector<HTMLInputElement>("#edit input[type=checkbox]")!.click()
+  await check("login option", () => document.querySelector("#edit [role=switch]"))
+  const kind = (label: string) => document.querySelector<HTMLElement>('#edit [role=radio][aria-label="' + label + '"]')!
+  kind("SOCKS5").closest("label")!.click()
+  await check("choose SOCKS5 by label", () => kind("SOCKS5").getAttribute("aria-checked") === "true")
+  kind("HTTP").click()
+  await check("choose HTTP", () => kind("HTTP").getAttribute("aria-checked") === "true")
+  document.querySelector<HTMLElement>("#edit [role=switch]")!.click()
   const pass = () => document.querySelector<HTMLInputElement>("#edit input[type=password]")
   await check("masked", () => pass() && document.body.textContent?.includes("在本机安全记住密码"))
   document.querySelector<HTMLInputElement>("#edit input[name=username]")!.value = "fixture"
   pass()!.value = "fixture-login"
-  document.querySelectorAll<HTMLInputElement>("#edit input[type=checkbox]")[1].click()
-  await check("remember checked", () => document.querySelectorAll<HTMLInputElement>("#edit input[type=checkbox]")[1].checked)
+  document.querySelector<HTMLElement>("#edit [role=checkbox]")!.click()
+  await check("remember checked", () => document.querySelector("#edit [role=checkbox]")?.getAttribute("aria-checked") === "true")
   button("保存")!.click()
   await check("credential confirmation", () => button("返回") && logins === 1 && !document.body.textContent?.includes("fixture-login"))
   button("返回")!.click()
@@ -281,6 +330,27 @@ async function run() {
   await check("new revision", () => document.querySelector('button[aria-label="编辑代理 Remote update"]'))
   button("保存")!.click()
   await check("reject stale editor", () => !pass() && logins === 3 && document.body.textContent?.includes("配置或确认信息已变化"))
+  tab("应用规则").click()
+  const named = (name: string) => document.querySelector<HTMLButtonElement>('button[aria-label="' + name + '"]')
+  await check("launch rule", () => named("启动 已有.exe"))
+  named("启动 已有.exe")!.click()
+  await check("launch status", () => document.body.textContent?.includes("独立的 Firefox") && launches.join() === "已有")
+  named("固定到快速启动 已有.exe")!.click()
+  await check("pinned", () => named("固定到快速启动 已有.exe")?.disabled && pins.length === 1)
+  tab("快速启动").click()
+  await check("pad", () => named("启动 已有") && button("添加应用"))
+  button("添加应用")!.click()
+  await check("shortcut picker", () => boxes().length >= 2 && boxes()[boxes().length - 1].disabled)
+  boxes()[0].click()
+  await check("selection", () => button("添加所选应用") && !button("添加所选应用")!.disabled)
+  button("添加所选应用")!.click()
+  await check("new shortcut", () => named("启动 Alpha") && pins.length === 2)
+  named("启动 Alpha")!.click()
+  await check("regular launch", () => document.body.textContent?.includes("常规启动，未传入") && launches.join() === "已有,Alpha")
+  button("编辑")!.click()
+  await check("edit pad", () => named("移除 Alpha"))
+  named("移除 Alpha")!.click()
+  await check("remove", () => !named("移除 Alpha") && named("移除 已有") && pins.length === 1)
   await emit("confirm-exit", { token: "token", affected: ["C:/Apps/Alpha.exe"] })
   await check("prompt", () => button("确认退出") && document.querySelector('[aria-label="受影响应用"]')?.textContent?.includes("Alpha.exe") && document.body.textContent?.includes("30 秒后中断"))
   button("取消")!.click()

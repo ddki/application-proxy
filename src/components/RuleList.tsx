@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react"
-import { ArrowRight, Ban, FolderOpen, Pencil, Trash2, Undo2 } from "lucide-react"
+import { Ban, FolderOpen, Pin, Play, Undo2 } from "lucide-react"
 import { ApplicationPicker, ProgramIcon } from "@/components/ApplicationList"
+import { RowActions } from "@/components/RowActions"
+import { Badge } from "@/components/ui/badge"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Button } from "@/components/ui/button"
 import { address, checkRule, problem, useApplicationCatalog, type Edit, type Effective, type Outcome, type Rule, type Selection, type Snapshot } from "@/lib/proxy"
 
-export function RuleForm({ rule, selections = [], config, onSubmit, onPick, onChange, disabled, preview }: {
+export function RuleForm({ rule, initialProxyId, selections = [], config, onSubmit, onPick, onChange, disabled, preview }: {
   rule?: Rule
+  initialProxyId?: string
   selections?: Selection[]
   config: Snapshot
   onSubmit: (edit: Edit) => void
@@ -14,7 +19,7 @@ export function RuleForm({ rule, selections = [], config, onSubmit, onPick, onCh
   preview: boolean
   disabled: boolean
 }) {
-  const [proxyId, setProxyId] = useState(rule?.proxyId ?? config.proxies[0]?.id ?? "")
+  const [proxyId, setProxyId] = useState(rule?.proxyId ?? initialProxyId ?? config.proxies[0]?.id ?? "")
   const [onFailure, setPolicy] = useState<Rule["onFailure"]>(rule?.onFailure ?? "block")
   const target = selections[0]?.app ?? rule?.app
   const [checkError, setCheckError] = useState("")
@@ -48,28 +53,36 @@ export function RuleForm({ rule, selections = [], config, onSubmit, onPick, onCh
         </div>
       ) : <ApplicationPicker selected={selections} rules={config.rules} proxies={config.proxies} disabled={disabled}
           preview={preview} onChange={onChange} onPick={onPick} />}
-      <div className={`grid min-w-0 content-start gap-4 rounded-xl bg-muted/40 p-4 ${rule ? "" : "max-md:order-first max-md:grid-cols-[1.25fr_1fr] max-md:gap-2 max-md:bg-transparent max-md:p-0 max-md:[&_select]:h-8 max-md:[&_select]:px-2 max-md:[&_select]:text-xs"}`}>
-      <label className="field">
-        使用代理
-        <select value={proxyId} required onChange={event => setProxyId(event.target.value)}>
-          {config.proxies.map(p => (
-            <option key={p.id} value={p.id}>{p.name} · {p.kind.toUpperCase()} · {address(p)}</option>
-          ))}
-        </select>
-      </label>
-      {!rule && <label className="field md:hidden">
-        代理不可用时
-        <select value={onFailure} onChange={event => setPolicy(event.target.value === "block" ? "block" : "restore")}>
-          <option value="block">阻止新连接</option>
-          <option value="restore">恢复原路径（可能直连）</option>
-        </select>
-      </label>}
-      <fieldset className={rule ? "grid gap-2" : "hidden gap-2 md:grid"}>
-        <legend className="mb-2 font-medium">代理不可用时</legend>
-        <label className="choice"><input type="radio" name="policy" checked={onFailure === "block"} onChange={() => setPolicy("block")} />阻止新连接</label>
-        <label className="choice"><input type="radio" name="policy" checked={onFailure === "restore"} onChange={() => setPolicy("restore")} />恢复原有联网方式</label>
-        <p className="text-xs leading-5 text-muted-foreground">恢复原路径可能导致直接联网。只有规则生效且执行组件正常时，才能阻止连接。</p>
-      </fieldset>
+      <div className={`grid min-w-0 content-start gap-4 ${rule ? "" : "max-md:order-first max-md:grid-cols-[1.25fr_1fr] max-md:gap-2 md:border-l md:pl-5"}`}>
+        <label className="field">
+          使用代理
+          <NativeSelect className="w-full min-w-0" value={proxyId} required onChange={event => setProxyId(event.target.value)}>
+            {config.proxies.map(p => (
+              <NativeSelectOption key={p.id} value={p.id}>{p.name} · {p.kind.toUpperCase()} · {address(p)}</NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </label>
+        {!rule && <label className="field md:hidden">
+          启动前检查失败时
+          <NativeSelect className="w-full min-w-0" value={onFailure} onChange={event => setPolicy(event.target.value === "block" ? "block" : "restore")}>
+            <NativeSelectOption value="block">取消启动</NativeSelectOption>
+            <NativeSelectOption value="restore">常规启动（可能直连）</NativeSelectOption>
+          </NativeSelect>
+        </label>}
+        <fieldset className={rule ? "grid gap-2" : "hidden gap-2 md:grid"}>
+          <legend className="mb-2 font-medium">启动前检查失败时</legend>
+          <RadioGroup aria-label="启动前检查失败时" value={onFailure} onValueChange={value => setPolicy(value === "block" ? "block" : "restore")}>
+            <label className="choice">
+              <RadioGroupItem value="block" aria-label="取消启动" />
+              <span>取消启动<span className="choice-hint">检查通过后才能启动应用。</span></span>
+            </label>
+            <label className="choice">
+              <RadioGroupItem value="restore" aria-label="常规启动" />
+              <span>常规启动<span className="choice-hint">恢复原路径可能导致直接联网。</span></span>
+            </label>
+          </RadioGroup>
+          <p className="text-xs leading-5 text-muted-foreground">仅检查启动时的代理可用性。启动后由应用处理网络故障。</p>
+        </fieldset>
       </div>
     </form>
   )
@@ -85,7 +98,7 @@ export function RuleChange({ config, edit }: { config: Snapshot; edit: Edit }) {
   const changingApp = edit.command === "save_rule" && edit.request.selectionIds.length > 0
   return <div className="space-y-1 rounded-lg bg-muted p-3 text-sm leading-6 break-all">
     {active && <p>当前生效 · {active.proxy.name} · {address(active.proxy)}</p>}
-    {!removing && next && <p>{edit.command === "save_rule" && !active ? "保存为停用" : "变更后"} · {next.name} · {address(next)}</p>}
+    {!removing && next && <p>{edit.command === "save_rule" && !active ? "下次启动时使用" : "变更后"} · {next.name} · {address(next)}</p>}
     {active && (changingApp || edit.command === "delete_rule") &&
       <p>原应用不再匹配这条规则时，将继承上级规则。没有上级规则时恢复原路径，可能直接联网。</p>}
     {active && <p>已有连接会继续使用原路径，子进程的新连接会重新匹配规则。</p>}
@@ -123,7 +136,9 @@ function Communication({ active, source }: { active: Effective; source: string }
   </div>
 }
 
-export function RuleList({ config, onEdit, onDelete, onToggle, busy }: {
+export function RuleList({ config, onEdit, onDelete, onToggle, onLaunch, onPin, busy }: {
+  onLaunch?: (key: string) => void
+  onPin?: (id: string) => void
   onToggle: (id: string, enabled: boolean) => void
   busy: boolean
   config: Snapshot
@@ -133,40 +148,55 @@ export function RuleList({ config, onEdit, onDelete, onToggle, busy }: {
   const { catalog } = useApplicationCatalog()
   const loss = config.protectionLost
   const activeRules = new Map(config.generation == null ? [] : config.effective?.map(item => [item.ruleId, item]))
-  return <ul className="divide-y">
-    {config.rules.map(rule => {
-      const lost = loss?.ruleIds.includes(rule.id)
-      const active = lost ? undefined : activeRules.get(rule.id)
-      const failed = !active && !lost && config.failedRules?.includes(rule.id)
-      const p = active?.proxy ?? config.proxies.find(item => item.id === rule.proxyId)
-      const block = (active?.onFailure ?? rule.onFailure) === "block"
-      const Icon = block ? Ban : Undo2
-      return <li key={rule.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 hover:bg-muted/30">
-        <div className="tile"><ProgramIcon icon={catalog?.icons[rule.app.appKey]} /></div>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
-            <span className="break-all">{rule.app.displayName}</span>
-            <ArrowRight className="size-3.5 text-muted-foreground" />
-            <span className="break-all text-primary">{p?.name}</span>
-            <span className={`rounded-md px-1.5 py-0.5 text-xs ${lost || failed ? "bg-destructive/10 text-destructive" : active ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}>
-              {lost ? (loss?.reason === "unknown" ? "状态未知" : "保护失效") : failed ? "启用失败" : active ? `已生效 · 版本 ${config.generation}` : "未启用"}
-            </span>
+  const proxies = new Map(config.proxies.map(item => [item.id, item]))
+  return <div className={config.canEnable ? "with-toggle" : undefined}>
+    <div aria-hidden className="rule-grid rule-head sticky top-0 z-10">
+      <span>应用程序</span><span>代理服务器</span><span>检查失败时</span><span>状态</span><span className="text-right">操作</span>
+    </div>
+    <ul className="divide-y">
+      {config.rules.map(rule => {
+        const lost = loss?.ruleIds.includes(rule.id)
+        const active = lost ? undefined : activeRules.get(rule.id)
+        const failed = !active && !lost && config.failedRules?.includes(rule.id)
+        const p = active?.proxy ?? proxies.get(rule.proxyId)
+        const block = (active?.onFailure ?? rule.onFailure) === "block"
+        const Icon = block ? Ban : Undo2
+        const pinned = config.shortcuts?.some(pin => pin.app.appKey === rule.app.appKey)
+        const status = lost ? (loss?.reason === "unknown" ? "状态未知" : "保护失效") : failed ? "启用失败" : active ? "已生效" : onLaunch ? "启动时应用" : "未启用"
+        return <li key={rule.id} className="rule-grid py-3 hover:bg-muted/50">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="tile"><ProgramIcon icon={catalog?.icons[rule.app.appKey]} /></div>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium" title={rule.app.displayName}>{rule.app.displayName}</p>
+              <p className="subline" title={rule.app.location}>{rule.app.location}</p>
+            </div>
           </div>
-          <div className="mt-1 truncate text-xs text-muted-foreground" title={rule.app.location}>{rule.app.location}</div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            {p && <span className="mr-2 break-all">{p.kind.toUpperCase()} · {address(p)}</span>}
-            <Icon className="size-3" />{block ? "故障时阻止连接" : "故障时恢复原路径"}
+          <div className="min-w-0 max-md:col-start-1 max-md:row-start-2 max-md:pl-12">
+            <p className="truncate font-medium" title={p?.name}>{p?.name}</p>
+            {p && <p className="subline" title={address(p)}>{p.kind.toUpperCase()} · {address(p)}</p>}
           </div>
-          {active && <Communication active={active} source={rule.app.displayName} />}
-          {failed && <p className="mt-2 text-xs leading-5 text-destructive">本规则未生效。请核对系统授权和程序位置后重试。</p>}
-          {lost && <p className="mt-2 text-xs leading-5 text-destructive">当前无法保证阻止连接，应用可能直接联网。请核对清理结果，恢复系统能力后重新启用。</p>}
-        </div>
-        <div className="flex gap-1">
-          {config.canEnable && <Button size="sm" variant="outline" disabled={busy} onClick={() => onToggle(rule.id, !active)}>{active ? "停用" : "启用"}</Button>}
-          <Button variant="ghost" size="icon" disabled={busy} aria-label={"编辑规则 " + rule.app.displayName} onClick={() => onEdit(rule)}><Pencil /></Button>
-          <Button variant="ghost" size="icon" disabled={busy} aria-label={"删除规则 " + rule.app.displayName} onClick={() => onDelete(rule)}><Trash2 /></Button>
-        </div>
-      </li>
-    })}
-  </ul>
+          <span className="flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground max-md:col-span-2 max-md:justify-end">
+            <Icon className="size-3.5" />{onLaunch && !active ? (block ? "取消启动" : "常规启动") : (block ? "故障时阻止连接" : "故障时恢复原路径")}
+          </span>
+          <div className="max-md:col-start-2 max-md:row-start-1">
+            <Badge variant={lost || failed ? "destructive" : "secondary"}
+              className={active ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : lost || failed ? "" : "text-muted-foreground"}>
+              <span className="size-1.5 rounded-full bg-current opacity-70" />{status}{active && <span className="sr-only"> · 版本 {config.generation}</span>}
+            </Badge>
+          </div>
+          <div className="flex items-center justify-end gap-1 max-md:col-start-3 max-md:row-start-1">
+            {config.canEnable && <Button size="sm" variant="outline" disabled={busy} onClick={() => onToggle(rule.id, !active)}>{active ? "停用" : "启用"}</Button>}
+            {onLaunch && <Button size="icon-sm" variant="ghost" className="text-primary" aria-label={"启动 " + rule.app.displayName} title="按规则启动" disabled={busy} onClick={() => onLaunch(rule.app.appKey)}><Play /></Button>}
+            {onPin && <Button size="icon-sm" variant="ghost" disabled={busy || pinned} aria-label={"固定到快速启动 " + rule.app.displayName}
+              title={pinned ? "已在快速启动中" : "固定到快速启动"} onClick={() => onPin(rule.id)}><Pin fill={pinned ? "currentColor" : "none"} /></Button>}
+            <RowActions label={"规则 " + rule.app.displayName} busy={busy}
+              onEdit={() => onEdit(rule)} onDelete={() => onDelete(rule)} />
+          </div>
+          {active && <div className="col-span-full"><Communication active={active} source={rule.app.displayName} /></div>}
+          {failed && <p className="col-span-full text-xs text-destructive">本规则未生效。请核对系统授权和程序位置后重试。</p>}
+          {lost && <p className="col-span-full text-xs text-destructive">当前无法保证阻止连接，应用可能直接联网。请核对清理结果，恢复系统能力后重新启用。</p>}
+        </li>
+      })}
+    </ul>
+  </div>
 }

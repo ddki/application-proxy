@@ -1,4 +1,4 @@
-use crate::vault::References;
+use crate::{launcher::Shortcut, vault::References};
 use proxy_core::model::{Config, Error};
 use serde::{Deserialize, Serialize};
 
@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 struct OnDisk {
     #[serde(flatten)]
     config: Config,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shortcuts: Vec<Shortcut>,
     #[serde(
         rename = "credentialRefs",
         default,
@@ -46,6 +48,11 @@ pub enum Problem {
     },
     MissingApp,
     PickerUnavailable,
+    LaunchFailed,
+    ProxyUnavailable,
+    LoginUnsupported,
+    BrowserBusy,
+    MissingShortcut,
     ScanFailed,
     #[cfg(windows)]
     InvalidFolder,
@@ -73,6 +80,7 @@ pub struct Staged {
     tmp: PathBuf,
     references: References,
     pub config: Config,
+    shortcuts: Vec<Shortcut>,
 }
 
 impl Drop for Staged {
@@ -86,6 +94,7 @@ pub struct Store {
     pub references: References,
     path: PathBuf,
     pub config: Config,
+    pub shortcuts: Vec<Shortcut>,
 }
 
 impl Store {
@@ -103,12 +112,23 @@ impl Store {
             _ => Problem::StorageFailed,
         })?;
         let path = dir.join("config.json");
-        let OnDisk { config, references } = match fs::read(&path) {
+        let OnDisk {
+            config,
+            references,
+            shortcuts,
+        } = match fs::read(&path) {
             Ok(data) => serde_json::from_slice::<OnDisk>(&data).map_err(|_| Problem::Corrupt)?,
             Err(err) if err.kind() == ErrorKind::NotFound => OnDisk::default(),
             Err(_) => return Err(Problem::StorageFailed),
         };
         config.validate().map_err(|_| Problem::Corrupt)?;
+        let mut keys = std::collections::HashSet::new();
+        if shortcuts
+            .iter()
+            .any(|pin| pin.app.validate().is_err() || !keys.insert(&pin.app.app_key))
+        {
+            return Err(Problem::Corrupt);
+        }
         let mut unique = std::collections::HashSet::new();
         for (id, key) in &references {
             if !config
@@ -123,6 +143,7 @@ impl Store {
         }
         Ok(Self {
             references,
+            shortcuts,
             _lock: lock,
             path,
             config,
@@ -134,6 +155,15 @@ impl Store {
     }
 
     pub fn stage(&self, next: Config, references: References) -> Result<Staged, Problem> {
+        self.stage_with_shortcuts(next, references, self.shortcuts.clone())
+    }
+
+    pub fn stage_with_shortcuts(
+        &self,
+        next: Config,
+        references: References,
+        shortcuts: Vec<Shortcut>,
+    ) -> Result<Staged, Problem> {
         next.validate()?;
         if next.revision != self.config.revision + 1 {
             return Err(Problem::StaleRevision);
@@ -151,6 +181,7 @@ impl Store {
         let file_config = OnDisk {
             config: next,
             references,
+            shortcuts,
         };
         let data = serde_json::to_vec_pretty(&file_config).map_err(|_| Problem::StorageFailed)?;
         let mut file = opts.open(&tmp).map_err(|_| Problem::StorageFailed)?;
@@ -163,6 +194,7 @@ impl Store {
         Ok(Staged {
             tmp,
             config: file_config.config,
+            shortcuts: file_config.shortcuts,
             references: file_config.references,
         })
     }
@@ -174,6 +206,7 @@ impl Store {
         fs::rename(&staged.tmp, &self.path).map_err(|_| Problem::StorageFailed)?;
         self.config = std::mem::take(&mut staged.config);
         self.references = std::mem::take(&mut staged.references);
+        self.shortcuts = std::mem::take(&mut staged.shortcuts);
         Ok(())
     }
 }

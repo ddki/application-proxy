@@ -65,7 +65,10 @@ pub fn proxy_snapshot(
         .path()
         .app_config_dir()
         .map_err(|_| Problem::StorageFailed)?;
-    Ok(guard.writable()?.insert(Session::open(&dir)?).snapshot())
+    Ok(guard
+        .writable()?
+        .insert(Session::open_desktop(&dir)?)
+        .snapshot())
 }
 
 #[tauri::command]
@@ -230,6 +233,48 @@ pub fn check_rule(state: State<'_, Desktop>, request: CheckRule) -> Result<(), P
         .as_ref()
         .ok_or(Problem::StorageFailed)?
         .check_rule(request.revision, &request.id)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchRequest {
+    revision: u64,
+    key: String,
+}
+
+#[tauri::command]
+pub async fn launch_application(
+    app: AppHandle,
+    state: State<'_, Desktop>,
+    request: LaunchRequest,
+) -> Result<crate::launcher::LaunchMode, Problem> {
+    let plan = state
+        .0
+        .lock()
+        .map_err(|_| Problem::StorageFailed)?
+        .writable()?
+        .as_ref()
+        .ok_or(Problem::StorageFailed)?
+        .launch_plan(request.revision, &request.key)?;
+    let data = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| Problem::StorageFailed)?;
+    tauri::async_runtime::spawn_blocking(move || plan.start(&data))
+        .await
+        .map_err(|_| Problem::LaunchFailed)?
+}
+
+#[tauri::command]
+pub fn update_shortcuts(
+    state: State<'_, Desktop>,
+    revision: u64,
+    change: crate::launcher::ShortcutEdit,
+) -> Result<Snapshot, Problem> {
+    let mut guard = state.0.lock().map_err(|_| Problem::StorageFailed)?;
+    let session = guard.writable()?.as_mut().ok_or(Problem::StorageFailed)?;
+    session.update_shortcuts(revision, change)?;
+    Ok(session.snapshot())
 }
 
 #[tauri::command]

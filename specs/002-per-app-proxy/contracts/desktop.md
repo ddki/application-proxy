@@ -2,20 +2,26 @@
 
 [计划](../plan.md) · [字段定义](../data-model.md) · [平台约束](platform.md)
 
+## 启动模式
+
+规则和快捷图标均由用户显式启动。没有匹配规则时不附加任何代理设置。Windows 登录代理只向应用提供回环 SOCKS5 地址，核实进程归属后与上游认证，不向目标程序传递密码。原有系统接管、规则启停和流量状态条款不适用于启动模式。
+
 ## 调用边界
 
-保留 runtime_info 的现有返回值。新命令由 src/lib/proxy.ts 封装，参数统一为一个 request 对象，字段使用 camelCase。仅本地 main 窗口可用。Tauri 按命令表限制范围，Rust 复核调用来源、用户、类型、长度、引用及修订号。拒绝未知字段和任意路径读写。禁止远程网页调用。预览不调用系统接口。
+保留 runtime_info 的现有返回值。新命令由 src/lib/proxy.ts 封装，编辑与启动请求使用 request 对象，快捷项使用 revision 和 change，字段使用 camelCase。仅本地 main 窗口可用。Tauri 按命令表限制范围，Rust 复核调用来源、用户、类型、长度、引用及修订号。拒绝未知字段和任意路径读写。禁止远程网页调用。预览不调用系统接口。
 
 | 命令 | 请求字段 | 成功结果与约束 |
 | --- | --- | --- |
 | proxy_snapshot | 无 | Snapshot。读取不申请权限，不探测外网 |
 | scan_applications | 可选操作 refresh、addFolder 或 removeFolder（仅已登记目录 ID） | 仅本机主窗口可用。返回核实的程序、会话选择标识和可用图标。Windows 支持目录设置和本机缓存，添加目录必须经原生选择器，页面不可指定文件系统路径。刷新失败保留可用内容和手动选择入口 |
 | pick_application | multiple | 返回本次会话的选择数组，每项含 selectionId 和 app，取消返回空数组并保留原选择。目标由桌面端核实，不接受网页传入文件位置 |
+| update_shortcuts | revision、change | add 接收多个会话 selectionIds，pin 只接收已有 ruleId，remove 使用已保存的 key。返回带 shortcuts 的新快照，移除不触碰文件和规则 |
+| launch_application | revision、key | 仅按保存的程序身份匹配规则或快捷项，复核文件后启动。禁止自定义路径、参数、环境或代理。返回 direct、restored、firefox、chromium 或 environment，结果表示启动方式，不表示流量已验证 |
 | save_proxy | revision、可选 id、name、kind、host、port、auth、可选 confirmation | 新建或编辑。auth 含 mode，登录时含 username、remember 和 secretAction。仅 replace 携带 password，keep 只允许绑定未改变，clear 清除现有密码。修改被引用代理须确认 |
 | delete_proxy | revision、id | 有任何引用都返回 inUse 和受影响应用，否则删除并清理凭据 |
-| save_rule | revision、可选 id、selectionIds、proxyId、onFailure、可选 confirmation | 新建至少选一个目标，按整批确认并原子创建各自停用的规则。编辑时传零或一个选择标识。拒绝未知或重复标识，重复应用返回已有规则 ID |
+| save_rule | revision、可选 id、selectionIds、proxyId、onFailure、可选 confirmation | 新建至少选一个目标，按整批确认并原子创建下次工具内启动时使用的规则。编辑时传零或一个选择标识。拒绝未知或重复标识，重复应用返回已有规则 ID |
 | check_rule | revision、id | 只读核对已保存程序的规范位置、可执行条件和代理引用。编辑时提示失效并允许重选。此检查不会申请权限、启用规则或发起联网测试 |
-| set_rule_enabled | revision、id、enabled、可选 confirmation | 指定目标状态，重复请求不翻转状态。启用前展示所需权限，首次需要监听时说明本机范围、用途与释放时机。凭据缺失时通过 save_proxy 更新本次密码再启用 |
+| set_rule_enabled | revision、id、enabled、可选 confirmation | 仅用于历史系统接管实验。指定目标状态，重复请求不翻转状态。启用前展示所需权限，首次需要监听时说明本机范围、用途与释放时机。凭据缺失时通过 save_proxy 更新本次密码再启用 |
 | delete_rule | revision、id、可选 confirmation | 确认后先解除本规则，重算继承再删除。失败保留可恢复的规则 |
 | retry_credentials | 无 | 只重试清除当前用户在本应用中已失效的凭据。成功返回新快照，失败保持清除提示，不用于重新认证 |
 | retry_cleanup | 无 | 仅在当前会话有待核实的资源时重试释放，返回最新快照。成功清理不会自动启用任何规则 |

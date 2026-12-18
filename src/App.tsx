@@ -16,7 +16,7 @@ function RuntimeDialog({ runtime }: { runtime: Runtime }) {
 
   return (
     <Dialog>
-      <DialogTrigger render={<Button size="icon" variant="ghost" aria-label="运行信息" />}>
+      <DialogTrigger render={<Button size="icon" variant="ghost" aria-label="运行信息" title="运行信息" />}>
         <Info />
       </DialogTrigger>
       <DialogContent>
@@ -114,7 +114,7 @@ function ExitControl({ ready }: { ready: boolean }) {
       <DialogContent showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>退出 Application Proxy？</DialogTitle>
-          <DialogDescription>已保存的代理和规则会保留，未保存的修改将丢失。{affected.length > 0 &&
+          <DialogDescription>已保存的配置会保留。已启动的应用不会关闭，需密码的代理转发会停止。{affected.length > 0 &&
             "确认后立即停止接管新连接，应用可能直接联网。下载等未完成的连接可能在 30 秒后中断。"}</DialogDescription>
           {affectedList}
         </DialogHeader>
@@ -146,15 +146,15 @@ export function App() {
   }, [runtime.state])
 
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className="flex h-dvh flex-col">
       <header className="border-b bg-card">
-        <div className="mx-auto flex h-14 max-w-5xl items-center gap-2 px-5 sm:px-9">
-          <img src="/app-icon.svg" alt="" className="mr-1 size-8" />
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-7">
+          <img src="./app-icon.svg" alt="" className="mr-0.5 size-7 shadow-sm" />
           <span className="font-semibold tracking-tight">Application Proxy</span>
           {runtime.state === "ready" && <Badge variant="secondary">v{runtime.info.version}</Badge>}
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex items-center gap-1 text-muted-foreground">
             <RuntimeDialog runtime={runtime} />
-            <Button variant="ghost" size="icon" aria-label={dark ? "切换浅色主题" : "切换深色主题"} onClick={() => setDark(!dark)}>
+            <Button variant="ghost" size="icon" title={dark ? "切换浅色主题" : "切换深色主题"} aria-label={dark ? "切换浅色主题" : "切换深色主题"} onClick={() => setDark(!dark)}>
               {dark ? <Sun /> : <Moon />}
             </Button>
             {runtime.state !== "preview" && <ExitControl ready={runtime.state === "ready"} />}

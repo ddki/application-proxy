@@ -156,11 +156,23 @@ impl Vault {
         Ok(())
     }
 
+    pub(crate) fn is_bound(&self) -> bool {
+        self.user.is_some()
+    }
+
     pub fn available(&self) -> bool {
         self.backend.is_some()
     }
     pub fn cleanup_pending(&self) -> bool {
         !self.cleanup.is_empty()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn launch_password(&self, proxy: &Proxy) -> Option<Password> {
+        let entry = self.entries.get(&proxy.id)?;
+        entry
+            .matches(self.user.as_deref()?, proxy)
+            .then(|| Password::new(entry.password.expose().to_owned()))
     }
 
     pub fn get(&self, proxy: &Proxy) -> Option<BoundPassword<'_>> {

@@ -8,6 +8,16 @@ description: "按应用指定代理的实施任务与独立验收"
 
 路径相对仓库根目录，文档链接相对本文件。新增源码路径是建议落点，现有同职责实现优先复用。所有任务沿用仓库内的 Ponytail full 模式。按任务号执行，只有下文列出的同组 `[P]` 任务可在前置项完成后并行。先按规格的独立验收场景确认缺失行为，再实现并复验。非平凡逻辑在对应任务中补最小回归用例。保留实测记录后再勾选，缺设备、签名或证据时保持未完成。
 
+## 当前启动模式交付（替代任意入口接管）
+
+- [X] T065 桌面端独立开放密码输入，验证会话密码、系统凭据库与快照保密。
+- [X] T066 规则启动与快捷启动。支持多选、个人图标页、持久化、移除、未授权路径拒绝和启动前身份复核。
+- [X] T067 验证通过工具启动 Nightly 隐私浏览时 HTTP 与 SOCKS5 请求实际到达指定代理，记录外部启动范围和限制。
+
+- [X] T068 验证 Windows 认证转发、非目标客户端拒绝和退出释放，确认环境、命令行与浏览器配置不含密码。
+
+当前任务实测见[启动模式验证](validation.md)。以下旧路线仍保留原验收状态。需要任意入口接管、驱动、签名、全协议隔离或三端发布的未勾选项不属于当前 Windows 启动模式交付。
+
 ## Phase 1 · 准备
 
 **目标** 确认仓库基线，备齐三平台可重复的对照环境。前端依赖等待期间可先做不使用前端的原生实验，恢复后补跑检查。
@@ -21,6 +31,7 @@ description: "按应用指定代理的实施任务与独立验收"
 
 - [X] T003 按 `specs/002-per-app-proxy/contracts/platform.md` 和验证指南第 3 节在 `native/acceptance.md` 固定最小实验输入与证据格式，覆盖 IPv4/IPv6、两类 UDP、首条新连接、SC-007 同名及异名并发、缓存与归属失败、助手来源、其他用户、拒绝授权及异常退出。在 `mise.toml` 声明分平台最小实验构建入口，记录独立复现命令和签名依赖。
 - [ ] T004 [P] 在 `native/windows/probe.cpp` 和 `native/windows/probe.md` 完成 Windows 最小实验，记录 WFP 接入和 DNS Client 汇合前可否执行逐应用决策、动态会话回收与正常签名策略下的结果。
+  - [x] Windows 用户态对照。用三个协作程序分别选择独占回环解析器。并发解析相同和不同名称，交换 A、B 的解析器后复查热缓存和新名称，C 保持原路径。记录各路径真实返回值，单独判断能否覆盖不配合的程序。 [实测 180 次](../../native/windows/probe.md#协作程序的解析路径和缓存)，仅协作调用方通过。
 - [ ] T005 [P] 在 `native/macos/Probe.swift` 和 `native/macos/probe.md` 用签名的 Network Extension 验证非托管设备、已运行程序、助手匹配、低层 DNS 与高层主机名解析，核对扩展失联清理。
 - [ ] T006 [P] 在 `native/linux/probe.c` 和 `native/linux/probe.md` 验证 cgroup v2 与 eBPF 的应用归属、无连接 UDP 回程、直接 DNS、本机存根及系统代查，核对最小权限和临时资源释放。
 - [ ] T007 汇总 T004–T006 的构建入口、限制和脱敏出口证据到 `specs/002-per-app-proxy/validation.md`。任一平台未证明系统代查归属、缓存隔离、首包决策或失联清理，回到 `specs/002-per-app-proxy/research.md` 修订该平台方案并重验，不能以全局改道通过。
@@ -106,13 +117,15 @@ description: "按应用指定代理的实施任务与独立验收"
 - [X] T050 [P] 在 `README.md` 更新三平台准备条件、授权与签名、故障策略、凭据保护范围、恢复和卸载说明，列出实际支持条件与预览限制。
 - [ ] T051 [P] 按 `specs/002-per-app-proxy/quickstart.md` 第 5 节在隔离环境复查越权请求、密码、网址与通信内容泄露，按 `specs/002-per-app-proxy/plan.md` 记录 1、100、1000 条规则的实测延迟和资源占用到 `specs/002-per-app-proxy/validation.md`。
 - [ ] T052 在 `src/App.tsx` 和 `src/index.css` 复核并修正窄窗口、键盘焦点、错误提示、深浅主题与预览交互。按 `specs/002-per-app-proxy/quickstart.md` 的 SC-001、SC-005 分平台记录首次配置耗时与用户识别故障的结果。
+  - [x] 界面重排。复验空状态、规则和代理列表、指定代理预选、搜索快捷键、多选和密码表单。用 960 × 640 和 540 × 420 两档宽度检查明暗主题、键盘焦点和实际配置状态。
 - [ ] T053 对照 `mise.toml`、`package.json`、`Cargo.lock` 和 `pnpm-lock.yaml` 在三端执行 setup、check、test、build，分别启动 web 与 dev，记录 `specs/002-per-app-proxy/validation.md` 中的实际版本、通过项、失败项和未测项。
-- [ ] T054 在 `mise.toml` 新增计划中的 `mise run bundle` 和 `mise run verify-package`，按当前系统调度下面三份脚本。保留 build 的未打包用途。签名凭据仅由外部安全环境提供，禁止写入 Git、参数、输出及验证记录，缺失时报告阻塞。
-- [ ] T055 [P] 在 `scripts/package-windows.ps1` 实现 Windows 打包与验包，签名应用、必要原生组件和安装包，核验正常签名策略下的驱动与安装包完整性，输出脱敏版本与摘要。
+- [ ] T054 在 `mise.toml` 新增计划中的 `mise run bundle` 和 `mise run verify-package`，按当前系统调度下面三份脚本。保留 build 的未打包用途。需要签名的平台，其凭据仅由外部安全环境提供，禁止写入 Git、参数、输出及验证记录，缺失时报告阻塞。
+- [ ] T055 [P] 在 `scripts/package-windows.ps1` 实现 Windows 未签名桌面程序打包与验包。核对应用与安装包均未签名、版本和内容一致，输出摘要。正式接入后另验必要原生组件完整性与驱动正常加载。
+  - [x] Windows 桌面打包与独立验包入口已通过，EXE 与 MSI 均未签名，内嵌程序比对通过，摘要不符的 MSI 副本被拒绝。原生接管组件仍待验证。
 - [ ] T056 [P] 在 `scripts/package-macos.sh` 实现 macOS 打包与验包，核对宿主和扩展的团队与授权，完成签名、公证、发行包生成和公证结果校验。
 - [ ] T057 [P] 在 `scripts/package-linux.sh` 实现目标发行版的 Linux 打包与验包，生成签名包，核对包签名、组件清单、受限助手权限和卸载清理声明。
-- [ ] T058 在三端按 `specs/002-per-app-proxy/quickstart.md` 第 6 节依次执行 bundle 和 verify-package，验证缺失签名或必要组件的测试副本不能通过，记录同一构件的版本、摘要与验包结果到 `specs/002-per-app-proxy/validation.md`。
-- [ ] T059 在三端干净环境安装验包通过的同一签名发行构件，按 `specs/002-per-app-proxy/quickstart.md` 逐项复核 SC-001 至 SC-007、授权与卸载恢复，在 `specs/002-per-app-proxy/validation.md` 给出逐平台结论。任一缺证据或未达标均不可标记首版完成。
+- [ ] T058 在三端按 `specs/002-per-app-proxy/quickstart.md` 第 6 节依次执行 bundle 和 verify-package，验证摘要不符、缺失必要组件或不符合平台签名要求的测试副本不能通过，记录同一构件的版本、摘要与验包结果到 `specs/002-per-app-proxy/validation.md`。
+- [ ] T059 在三端干净环境安装验包通过的同一发行构件，按 `specs/002-per-app-proxy/quickstart.md` 逐项复核 SC-001 至 SC-007、授权与卸载恢复，在 `specs/002-per-app-proxy/validation.md` 给出逐平台结论。任一缺证据或未达标均不可标记首版完成。
 
 ## 依赖与执行顺序
 
@@ -144,6 +157,6 @@ description: "按应用指定代理的实施任务与独立验收"
 | US3 | T037 | T038 影响集、T039 凭据库 | T040、T041 |
 | US3 | T045 | T046 代理编辑、T047 规则编辑 | T048 |
 
-## 实施策略
+## 历史接管方案
 
 先用三端最小实验排除无法满足系统代查和隔离要求的方案。完成 US1 后，用实际出口演示最小可用流程。US2 交付可选择的故障策略，US3 补齐日常管理与退出恢复。每次合入重跑受影响的验收场景。演示通过、未打包构建成功或单平台通过均不能替代最终发布验收。

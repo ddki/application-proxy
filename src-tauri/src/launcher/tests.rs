@@ -1,0 +1,419 @@
+use super::*;
+use crate::{session::Session, tests::Temp};
+use std::net::TcpListener;
+
+fn proxy(kind: Kind, port: u16) -> Proxy {
+    Proxy {
+        id: "fixture".into(),
+        name: "Test".into(),
+        kind,
+        host: "127.0.0.1".into(),
+        port,
+        auth: Auth::None,
+    }
+}
+
+#[test]
+fn shortcuts_require_native_selection_and_survive_config_edits() {
+    let tmp = Temp::new("pins");
+    let mut session = Session::open(&tmp.0).unwrap();
+    let selected = session
+        .select(&[std::env::current_exe().unwrap()])
+        .unwrap()
+        .remove(0);
+    let key = &selected.app.app_key;
+    assert!(matches!(
+        session.launch_plan(0, key),
+        Err(Problem::MissingShortcut)
+    ));
+    let add = |ids| ShortcutEdit::Add { selection_ids: ids };
+    let token = selected.selection_id;
+    assert!(
+        session
+            .update_shortcuts(0, add(vec![token.clone(), key.clone()]))
+            .is_err()
+    );
+    session
+        .update_shortcuts(0, add(vec![token.clone(), token]))
+        .unwrap();
+    assert!(matches!(
+        session.launch_plan(0, key),
+        Err(Problem::StaleRevision)
+    ));
+    assert!(session.launch_plan(1, key).unwrap().proxy.is_none());
+    session
+        .apply(
+            1,
+            crate::session::Change::Proxy {
+                id: None,
+                name: "Test".into(),
+                kind: Kind::Http,
+                host: "localhost".into(),
+                port: 8080,
+                auth: Auth::None,
+            },
+            None,
+        )
+        .unwrap();
+    drop(session);
+    let mut session = Session::open(&tmp.0).unwrap();
+    assert_eq!(
+        serde_json::to_value(session.snapshot()).unwrap()["shortcuts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    session
+        .update_shortcuts(2, ShortcutEdit::Remove { key: key.clone() })
+        .unwrap();
+    assert!(session.launch_plan(3, key).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn desktop_credentials_and_cached_selections_work_without_an_adapter() {
+    use crate::{
+        session::Change,
+        vault::{Action, Intent, Password},
+    };
+    let tmp = Temp::new("launch-session");
+    let mut session = Session::open_desktop(&tmp.0).unwrap();
+    let item = session
+        .select(&[std::env::current_exe().unwrap()])
+        .unwrap()
+        .remove(0);
+    let secret = "temporary-credential-fixture";
+    let config = session
+        .apply_edit(
+            0,
+            Change::Proxy {
+                id: None,
+                name: "Test".into(),
+                kind: Kind::Socks5,
+                host: "localhost".into(),
+                port: 7890,
+                auth: Auth::Password {
+                    username: "test".into(),
+                },
+            },
+            None,
+            Intent {
+                action: Action::Replace,
+                remember: false,
+            },
+            Some(Password::new(secret.into())),
+        )
+        .unwrap();
+    session
+        .apply(
+            1,
+            Change::Rule {
+                id: None,
+                selection_ids: vec![item.selection_id.clone()],
+                proxy_id: config.proxies[0].id.clone(),
+                on_failure: proxy_core::model::Policy::Block,
+            },
+            None,
+        )
+        .unwrap();
+    session
+        .update_shortcuts(
+            2,
+            ShortcutEdit::Add {
+                selection_ids: vec![item.selection_id],
+            },
+        )
+        .unwrap();
+    let plan = session.launch_plan(3, &item.app.app_key).unwrap();
+    assert_eq!(plan.password.as_ref().unwrap().expose(), secret);
+    assert!(
+        !serde_json::to_string(&session.snapshot())
+            .unwrap()
+            .contains(secret)
+    );
+    assert!(
+        !fs::read_to_string(tmp.0.join("config.json"))
+            .unwrap()
+            .contains(secret)
+    );
+    drop(session);
+    let reopened = Session::open_desktop(&tmp.0).unwrap();
+    assert!(matches!(
+        reopened.launch_plan(3, &item.app.app_key),
+        Err(Problem::CredentialRequired)
+    ));
+}
+
+#[test]
+fn proxy_environment_is_child_only_and_failure_policy_is_explicit() {
+    let tmp = Temp::new("environment");
+    let path = tmp.0.join("助手 B.exe");
+    fs::copy(std::env::current_exe().unwrap(), &path).unwrap();
+    let app = Selection::new(&path).unwrap().app;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let p = proxy(Kind::Http, listener.local_addr().unwrap().port());
+    let plan = |proxy, restore| {
+        Plan::new(&app, proxy, restore, &Vault::default())
+            .unwrap()
+            .prepare(&tmp.0)
+    };
+    let parent = std::env::var_os("HTTP_PROXY");
+    let child = plan(Some(&p), false).unwrap();
+    assert_eq!(child.mode, LaunchMode::Environment);
+    assert!(
+        child
+            .command
+            .get_envs()
+            .any(|(key, value)| key.eq_ignore_ascii_case("HTTP_PROXY")
+                && value.unwrap() == std::ffi::OsStr::new(&endpoint(&p, true)))
+    );
+    assert_eq!(parent, std::env::var_os("HTTP_PROXY"));
+    drop(listener);
+    assert!(matches!(
+        plan(Some(&p), false),
+        Err(Problem::ProxyUnavailable)
+    ));
+    assert_eq!(plan(Some(&p), true).unwrap().mode, LaunchMode::Restored);
+    let direct = plan(None, false).unwrap();
+    assert_eq!(direct.mode, LaunchMode::Direct);
+    assert_eq!(direct.command.get_envs().count(), 0);
+    assert_eq!(direct.command.get_args().count(), 0);
+}
+
+#[cfg(windows)]
+mod nightly {
+    use super::*;
+    use std::{
+        io::{self, BufRead, BufReader, Read, Write},
+        sync::mpsc,
+        thread,
+        time::Instant,
+    };
+
+    const HOST: &str = "launch.fixture.test";
+
+    fn request(mut socket: TcpStream, kind: Kind, auth: bool) -> io::Result<bool> {
+        socket.set_nonblocking(false)?;
+        socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+        if kind == Kind::Socks5 {
+            let mut hello = [0; 2];
+            socket.read_exact(&mut hello)?;
+            let mut methods = vec![0; hello[1] as usize];
+            socket.read_exact(&mut methods)?;
+
+            if hello[0] != 5 || !methods.contains(&(if auth { 2 } else { 0 })) {
+                return Ok(false);
+            }
+            if auth {
+                socket.write_all(&[5, 2])?;
+                let mut login = [0; 5];
+                socket.read_exact(&mut login)?;
+                if login != [1, 1, b'u', 1, b'p'] {
+                    return Ok(false);
+                }
+                socket.write_all(&[1, 0])?;
+            } else {
+                socket.write_all(&[5, 0])?;
+            }
+            let mut header = [0; 5];
+            socket.read_exact(&mut header)?;
+
+            if header[..4] != [5, 1, 0, 3] {
+                return Ok(false);
+            }
+            let mut name = vec![0; header[4] as usize];
+            socket.read_exact(&mut name)?;
+            let mut port = [0; 2];
+            socket.read_exact(&mut port)?;
+
+            if name != HOST.as_bytes() || port != [0, 80] {
+                return Ok(false);
+            }
+            socket.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 80])?;
+        }
+        if auth && kind == Kind::Http {
+            let mut header = String::new();
+            let mut r = BufReader::new(&socket);
+            while !header.ends_with("\r\n\r\n") {
+                if r.read_line(&mut header)? == 0 || header.len() > 4096 {
+                    return Ok(false);
+                }
+            }
+            if !header.starts_with(&format!("CONNECT {HOST}:80 ")) {
+                return Ok(false);
+            }
+            if !header.contains("Proxy-Authorization: Basic dTpw\r\n") {
+                socket.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"test\"\r\n\r\n")?;
+                return Ok(false);
+            }
+            socket.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?;
+        }
+        let mut line = String::new();
+        let mut reader = BufReader::new(&socket);
+        reader.read_line(&mut line)?;
+        let expected = if !auth && kind == Kind::Http {
+            format!("GET http://{HOST}/proof ")
+        } else {
+            "GET /proof ".into()
+        };
+
+        if !line.starts_with(&expected) {
+            return Ok(false);
+        }
+        loop {
+            line.clear();
+            if reader.read_line(&mut line)? == 0 {
+                return Ok(false);
+            }
+            if line == "\r\n" {
+                break;
+            }
+        }
+        socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: text/html\r\nConnection: close\r\n\r\nOK")?;
+        Ok(true)
+    }
+
+    #[test]
+    #[ignore = "Requires Playwright Firefox on Windows"]
+    fn nightly_private_browser_uses_loopback_proxy() {
+        let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("ms-playwright");
+        let exe = fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .map(|d| d.path().join("firefox/private_browsing.exe"))
+            .filter(|p| p.is_file())
+            .max()
+            .expect("Install Playwright Firefox first");
+        let app = Selection::new(&exe).unwrap().app;
+        for (kind, auth) in [
+            (Kind::Http, false),
+            (Kind::Socks5, false),
+            (Kind::Socks5, true),
+            (Kind::Http, true),
+        ] {
+            let tmp = Temp::new("nightly");
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let mut p = proxy(kind, listener.local_addr().unwrap().port());
+            let mut vault = Vault::default();
+            if auth {
+                p.auth = Auth::Password {
+                    username: "u".into(),
+                };
+                vault.bind("fixture").unwrap();
+                let update = vault
+                    .prepare(
+                        None,
+                        Some(&p),
+                        &Default::default(),
+                        crate::vault::Intent {
+                            action: crate::vault::Action::Replace,
+                            remember: false,
+                        },
+                        Some(crate::vault::Password::new("p".into())),
+                    )
+                    .unwrap()
+                    .unwrap();
+                vault.finish(update, true);
+            }
+            let (done, stop) = mpsc::channel::<()>();
+            let (success, result) = mpsc::channel();
+            let server = thread::spawn(move || {
+                while matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                    if let Ok((client, _)) = listener.accept() {
+                        let tx = success.clone();
+                        thread::spawn(move || {
+                            if request(client, kind, auth).unwrap_or(false) {
+                                let _ = tx.send(());
+                            }
+                        });
+                    } else {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                }
+            });
+            let plan = Plan::new(&app, Some(&p), false, &vault).unwrap();
+            let mut launch = plan.prepare(&tmp.0).unwrap();
+            assert_eq!(launch.mode, LaunchMode::Firefox);
+            // Prevent HTTPS upgrades of the plain HTTP fixture in private mode.
+            let dir = PathBuf::from(launch.command.get_args().last().unwrap());
+            assert!(
+                fs::read_to_string(dir.join("user.js"))
+                    .unwrap()
+                    .contains("user_pref(\"browser.privatebrowsing.autostart\", true)")
+            );
+            let mut prefs = File::options()
+                .append(true)
+                .open(dir.join("user.js"))
+                .unwrap();
+            writeln!(
+                prefs,
+                r#"user_pref("dom.security.https_first_pbm", false);
+user_pref("dom.security.https_first", false);
+user_pref("dom.security.https_only_mode_pbm", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("network.captive-portal-service.enabled", false);
+user_pref("network.connectivity-service.enabled", false);"#
+            )
+            .unwrap();
+            drop(prefs);
+
+            let png = tmp.0.join("page.png");
+
+            let mut child = launch
+                .command
+                .args(["-headless", "-screenshot"])
+                .arg(&png)
+                .arg(format!("http://{HOST}/proof"))
+                .spawn()
+                .unwrap();
+            let serving = launch.bridge.take().map(|b| {
+                let port = b.local.port;
+                let handle = b.serve(child.id());
+                // This parent test process must not be able to use the child's proxy.
+                let mut unrelated = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                unrelated
+                    .set_read_timeout(Some(Duration::from_secs(8)))
+                    .unwrap();
+                unrelated.write_all(&[5, 1, 0]).unwrap();
+                let result = unrelated.read(&mut [0; 2]);
+                assert!(
+                    matches!(result, Ok(0))
+                        || result.is_err_and(|e| e.kind() == io::ErrorKind::ConnectionReset)
+                );
+                (handle, port)
+            });
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while child.try_wait().unwrap().is_none() {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            if let Some((handle, port)) = serving {
+                drop(handle);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                    assert!(Instant::now() < deadline);
+                    thread::sleep(Duration::from_millis(100));
+                }
+            }
+            drop(done);
+            server.join().unwrap();
+            drop(launch);
+            let served = result.try_recv().is_ok();
+            let rendered = png.is_file();
+            let _ = fs::remove_file(png);
+            fs::remove_dir_all(tmp.0.join("launch-profiles")).unwrap();
+            assert!(
+                served && rendered,
+                "{kind:?} auth={auth}: request={served}, screenshot={rendered}"
+            );
+            println!("{kind:?} auth={auth} received {HOST}/proof from headless Nightly");
+        }
+    }
+}

@@ -4,6 +4,8 @@ fn main() {
         "request_exit",
         "proxy_snapshot",
         "pick_application",
+        "launch_application",
+        "update_shortcuts",
         "scan_applications",
         "save_proxy",
         "save_rule",

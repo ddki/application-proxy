@@ -1,5 +1,24 @@
 # 按应用代理验证记录
 
+## Windows 启动模式 · T065–T068
+
+用户变更了生效范围，仅从工具启动时传递代理。以下验证针对 Windows x64 桌面启动模式。后文早期只保存配置的结论和需要系统级接管的任务不代表当前版本。
+
+| 检查 | 实测结果 |
+| --- | --- |
+| `mise run check`、`mise run test`、`mise run test-ui` | 类型、格式、Clippy 通过。Rust 默认测试 84 项通过，7 项按环境默认跳过。界面 12 项通过。另行运行原生凭据库读写和清除测试通过 |
+| `mise run test-browser` | 960 × 640、540 × 420 均通过。覆盖无系统接管时输入密码、编辑保留与清除、规则启动、固定、快捷添加、常规启动及移除。命令响应使用模拟数据 |
+| `mise run dev`、`mise run test-windows-desktop` | 独立标识的 Tauri 窗口打开，本地开发服务器返回 HTTP 200。发行构建通过。WebView2 实测扫描多选、保存规则、固定图标、退出重启后快捷项与缓存保留。未启动扫描结果中的随机程序 |
+| `mise run test-windows-nightly` | Playwright Firefox 1572 的 private_browsing.exe 入口使用同目录 Firefox。独立配置设置隐私模式。HTTP、SOCKS5 各自免认证与账号密码共四组，代理端均收到测试域名下的页面请求并生成截图。认证转发拒绝测试父进程访问，目标退出后回环端口释放。测试仅在临时配置内关闭测试页的 HTTPS 自动升级，未降低正式配置的浏览器安全设置 |
+| 本机 7890 | 单独通过 127.0.0.1:7890 完成 SOCKS5 免认证、CONNECT 和两字节回环数据转发。没有读取 FlClash 日志，也没有用用户浏览器资料访问外部站点 |
+| `mise run test-linux` | Podman 离线环境通过可移植 Rust 模块、进程与解析对照测试。未覆盖 Linux 桌面真实浏览器启动 |
+| `mise run test-windows-msi`、`mise run verify-package` | 未签名 EXE、MSI 通过摘要、版本及内嵌程序验证，损坏副本被拒绝。未安装或卸载 |
+
+未改写原快捷方式、原浏览器资料、系统代理或安装目录。对常规启动核对了没有附加参数和环境变量，未通过真实开始菜单手动复测。未验证 macOS 或 Chromium 系浏览器的实际代理流量。普通应用依赖其自身的环境变量支持。
+
+- EXE SHA-256 `129A10B2A69DB13AB38E51094576F53DD939177CD0B608E6227A4ADFED57259E`
+- MSI SHA-256 `0BD4166A7A4A253DDBF29B97971E0EF0B96E1161D3662C1F211E8AB211B426A4`
+
 ## 2026-12-16 · Windows 本机
 
 本轮验证独立的规则计算、本机配置、界面、回环协议和 Linux 容器基线。没有向系统安装网络组件、改动系统代理或将应用流量转发给代理。所有规则均未启用，故障时阻止连接的策略尚不能提供保护。
@@ -514,3 +533,32 @@ Windows 11 上运行 `mise exec -- cargo test --locked -p application-proxy --li
 Windows 的 `mise run check`、`mise run test`（81 项通过，5 项默认跳过）、`mise run test-ui`（12 项）、`mise run test-browser`、`mise run test-fixtures` 和 `mise run build` 通过。未打包的 application-proxy.exe 摘要为 SHA-256 `74D1620E221C67F6F7BB2D2CEA5DB1C07460614791A70CC5757913B6E280F355`。该次新增能力仅涉及应用选择和本机配置，未开放系统接管。
 
 跨平台回归使用 Podman 的 `mise run test-linux-desktop`。79 项 Rust 测试与 12 项界面测试通过，5 项 Rust 测试默认跳过。Web、开发窗口多选、保存、退出及发布窗口重启读回均通过。脚本停止预览时出现 SIGTERM 提示，整体退出码为 0。Linux 保持原桌面条目来源，使用会话内列表和通用图标。macOS 未实测。
+
+## 2026-12-18 · Windows 用户态验证与桌面测试包
+
+本次 Windows 11 x64 未安装 WDK。使用现有工具链和已安装的前端依赖，未重新执行 setup，未改变包龄策略。未更改系统网络配置。以下均为本机或回环实验。
+
+- `mise run check`、`test`（81 项）和 `test-ui`（12 项）通过。6 项默认跳过的 Rust 测试通过单独执行覆盖，包含本机扫描、目录缓存、本机凭据写入读回并清理、30 秒退出计时、Windows 端点归属和协作程序系统解析。121 项目录扫描约 992 毫秒，缓存约 18 毫秒。
+- `test-browser` 的两种窗口尺寸、`test-fixtures`、`build` 和 `test-windows-desktop` 通过。隔离 WebView2 桌面成功保存多选，取消关闭、确认退出及重启读回正常，未开启 TCP 监听。
+- `measure` 的 1、100、1000 条规则查询中位数与 p95 分别为 27/34、28/35、27/27 纳秒。影响集计算分别为 1400/1500、60600/107700、686200/1272500 纳秒。未测实际接管资源占用。
+- `probe` 动态会话打开和关闭成功，两处重定向层读取均返回 5。没有添加过滤器。IPv4、IPv6 分别验证 6 条 TCP 与 6 条 UDP，分别通过 36 次路径判断。普通 DNS 对照 60 次均由服务进程发包。[协作程序测试](../../native/windows/probe.md#协作程序的解析路径和缓存)重复通过，单次 180 次解析全部匹配。HTTP 与 SOCKS5 代理和各自站点分别收到 40 次，对照站点收到 30 次。共享旧端点可能命中其他进程已预热的结果。测试无法替任意程序选择解析器或认证其原始身份，T004 和 T029 保留。
+- GitHub 直连超时后从镜像获取 WiX 3.14.1，按 [Tauri 固定值](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-bundler/src/bundle/windows/msi/mod.rs)核对压缩包 SHA-256 后解压到本机 Tauri 工具缓存。`mise run test-windows-msi` 成功构建 x64 桌面 MSI 0.1.0。只读打开安装数据库，核对版本、唯一文件名和大小，解出内嵌程序并与打包前的 EXE 逐份计算摘要，结果一致。
+- 桌面 EXE 的 SHA-256 为 `9E7F9C3E7CC030812B6EDDC60FE0E5ECB982A8909E58CC1CC4BD7B8DDF277E3E`，测试 MSI 为 `E34EC7C67153C3B5394A56C20D8FA9F62BBF243D7B0087C2CE26CA51684E4F34`。对两者运行 Windows SDK SignTool verify /pa，均以 1 退出并明确报告无签名。未安装或发布。测试包仅含桌面程序。未验证正式签名、原生接管组件、整机流量、授权和卸载恢复，T055、T058、T059 保留。
+
+### Windows 桌面端改为无签名交付
+
+按用户要求取消 Windows EXE 和 MSI 的签名要求。`mise run test-windows-msi` 调用 `mise run bundle`，构建和打包均显式使用 `--no-sign`。Windows 11 x64 0.1.0 两个文件均为 NotSigned，MSI 内嵌程序与独立 EXE 摘要一致。修改临时 MSI 副本后，验包按预期拒绝。再运行 `mise run verify-package`，原包复验通过。静态检查和 81 项默认 Rust 测试通过。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `target/windows/application-proxy.exe` | `B849BB30AE9C695A77DD6F5804195EDBCD5B1CF5F0E4C2942D29AB6597914DBB` |
+| `target/windows/application-proxy.msi` | `F162F50389814CD39E33E48066659D2F541FCBC43653E91B31D698D4D74725B6` |
+
+本次未执行安装或卸载。仅交付桌面配置功能，未包含流量接管组件。系统驱动加载策略保持不变。
+
+### T052 · Windows 桌面界面重排
+
+- 使用 shadcn/ui 官方 base-nova 的 Tabs、Input、NativeSelect、RadioGroup、Switch、Checkbox 和 Empty，复用 Button、Badge、Dialog 和已有依赖。扫描结果行保留原生复选框，支持 Windows 自动化和焦点转移。未增加 npm 依赖。
+- Windows 上 `mise run check`、`test`（81 项通过、6 项默认跳过）、`test-ui`（12 项通过）和 `test-browser` 通过。两档浏览器窗口验证搜索快捷键、清空、按指定代理添加规则、故障策略、代理协议选择、凭据确认、批量选择、保护失效及退出。浏览器带窗口边框时最小实际内容区为 518 × 266，已额外检查状态栏、保存按钮和横向溢出。以模拟规则核对 960 × 640、540 × 420 及深浅主题截图。
+- `mise run test-windows-desktop` 在独立 WebView2 配置中通过扫描、多选、保存、取消关闭、退出、重启、缓存和无监听检查。没有对真实应用启用流量接管。
+- `mise run test-windows-msi` 和 `mise run verify-package` 通过。未签名 EXE 的 SHA-256 为 `CC5F44C0F37097ACA3060B3CDC48273B8A557E1FE437C65170616ED75DAD5D40`，未签名 MSI 为 `C6F23F46BABF171250436DBDF784043E2B84FC94DA180B2AC9D24168FD4F63C4`。修改过的测试副本被拒绝。未进行安装、卸载、macOS 或 Linux 复验，未完成 SC-001 和 SC-005 的实际用户验收。

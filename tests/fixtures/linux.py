@@ -102,7 +102,8 @@ def verify(work, resolver=False, paired=False):
     src = work / "src-tauri/src"
     src.mkdir()
     shutil.copytree(ROOT / "src-tauri/src/forward_tests", src / "forward_tests")
-    modules = ["applications", "vault", "native_vault", "storage", "selection", "platform", "session", "transfers", "forward", "dns", "forward_tests", "tests"]
+    shutil.copytree(ROOT / "src-tauri/src/launcher", src / "launcher")
+    modules = ["launcher", "applications", "vault", "native_vault", "storage", "selection", "platform", "session", "transfers", "forward", "dns", "forward_tests", "tests"]
     for name in modules:
         shutil.copyfile(ROOT / "src-tauri/src" / f"{name}.rs", src / f"{name}.rs")
     (src / "lib.rs").write_text("".join(f"pub mod {m};\n" for m in modules[:-2]) + "#[cfg(test)]\nmod forward_tests;\n#[cfg(test)]\nmod tests;\n", "utf8")

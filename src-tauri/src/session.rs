@@ -55,6 +55,7 @@ pub enum Change {
 pub struct Snapshot {
     #[serde(flatten)]
     config: Config,
+    shortcuts: Vec<crate::launcher::Shortcut>,
     session_id: String,
     sequence: u64,
     generation: Option<u64>,
@@ -297,6 +298,19 @@ impl Session {
         })
     }
 
+    /// The OS credential store is scoped to the signed-in desktop account.
+    /// No network adapter is required to edit credentials for launch-only rules.
+    pub(crate) fn open_desktop(dir: &Path) -> Result<Self, Problem> {
+        let mut session = Self::open(dir)?;
+        let root = dunce::canonicalize(dir).map_err(|_| Problem::StorageFailed)?;
+        session
+            .vault
+            .bind(root.to_str().ok_or(Problem::StorageFailed)?)?;
+        // Keep session-only login available if the native store is locked.
+        let _ = session.connect_native_vault();
+        Ok(session)
+    }
+
     fn attach(&mut self, adapter: Adapter) -> Result<(), Problem> {
         if self.adapter.is_some()
             || self.live.is_some()
@@ -341,7 +355,7 @@ impl Session {
 
     /// Called by the trusted controller only after its identity has been verified.
     pub fn connect_native_vault(&mut self) -> Result<(), Problem> {
-        if self.adapter.is_none() || self.draining {
+        if !self.vault.is_bound() || self.draining {
             return Err(Problem::AttributionUnavailable);
         }
         let native = crate::native_vault::NativeVault::open(self.store.credential_journal())?;
@@ -349,7 +363,7 @@ impl Session {
     }
 
     pub fn connect_vault(&mut self, backend: Box<dyn vault::LocalStore>) -> Result<(), Problem> {
-        if self.adapter.is_none() || self.draining {
+        if !self.vault.is_bound() || self.draining {
             return Err(Problem::AttributionUnavailable);
         }
         self.vault
@@ -383,11 +397,12 @@ impl Session {
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             config: self.config().clone(),
+            shortcuts: self.store.shortcuts.clone(),
             session_id: self.session_id.clone(),
             sequence: self.sequence,
             generation: self.generation(),
             can_enable: self.adapter.is_some(),
-            vault_available: self.vault.available() && self.adapter.is_some(),
+            vault_available: self.vault.available(),
             credential_cleanup_pending: self.vault.cleanup_pending(),
             credentials: self.vault.status(self.config(), &self.store.references),
             failed_rules: self.failed_rules.iter().cloned().collect(),
@@ -603,6 +618,109 @@ impl Session {
             .find(|p| p.id == rule.proxy_id)
             .ok_or(Error::MissingProxy)?
             .validate()?;
+        Ok(())
+    }
+
+    pub(crate) fn launch_plan(
+        &self,
+        revision: u64,
+        key: &str,
+    ) -> Result<crate::launcher::Plan, Problem> {
+        if revision != self.config().revision {
+            return Err(Problem::StaleRevision);
+        }
+        let rule = self.config().rules.iter().find(|r| r.app.app_key == key);
+        let app = rule
+            .map(|r| &r.app)
+            .or_else(|| {
+                self.store
+                    .shortcuts
+                    .iter()
+                    .find(|p| p.app.app_key == key)
+                    .map(|p| &p.app)
+            })
+            .ok_or(Problem::MissingShortcut)?;
+        let proxy = rule
+            .map(|r| {
+                self.config()
+                    .proxies
+                    .iter()
+                    .find(|p| p.id == r.proxy_id)
+                    .ok_or(Error::MissingProxy)
+            })
+            .transpose()?;
+        crate::launcher::Plan::new(
+            app,
+            proxy,
+            rule.is_some_and(|r| r.on_failure == Policy::Restore),
+            &self.vault,
+        )
+    }
+
+    pub(crate) fn update_shortcuts(
+        &mut self,
+        revision: u64,
+        change: crate::launcher::ShortcutEdit,
+    ) -> Result<(), Problem> {
+        use crate::launcher::{Shortcut, ShortcutEdit};
+        if revision != self.config().revision {
+            return Err(Problem::StaleRevision);
+        }
+        let mut pins = self.store.shortcuts.clone();
+        match change {
+            ShortcutEdit::Add { selection_ids } => {
+                if selection_ids.is_empty() {
+                    return Err(Problem::InvalidSelection);
+                }
+                let selected: std::collections::HashMap<_, _> = self
+                    .selections
+                    .values()
+                    .map(|item| (item.selection_id.as_str(), item))
+                    .collect();
+                for token in selection_ids {
+                    let item = selected
+                        .get(token.as_str())
+                        .ok_or(Problem::InvalidSelection)?;
+                    let app = item.recheck().map_err(|_| Problem::MissingSelection {
+                        selection_id: token,
+                    })?;
+                    pins.push(Shortcut {
+                        app,
+                        label: item.label.clone(),
+                    });
+                }
+            }
+            ShortcutEdit::Pin { rule_id } => {
+                let rule = self
+                    .config()
+                    .rules
+                    .iter()
+                    .find(|r| r.id == rule_id)
+                    .ok_or(Error::MissingRule)?;
+                let app = Selection::verify(&rule.app).map_err(|_| Problem::MissingApp)?;
+                let label = self
+                    .selections
+                    .get(&app.app_key)
+                    .and_then(|s| s.label.clone());
+                pins.push(Shortcut { app, label });
+            }
+            ShortcutEdit::Remove { key } => {
+                let index = pins
+                    .iter()
+                    .position(|p| p.app.app_key == key)
+                    .ok_or(Problem::MissingShortcut)?;
+                pins.remove(index);
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        pins.retain(|p| seen.insert(p.app.app_key.clone()));
+        let mut next = self.config().clone();
+        next.revision += 1;
+        let staged = self
+            .store
+            .stage_with_shortcuts(next, self.store.references.clone(), pins)?;
+        self.store.publish(staged)?;
+        self.sequence += 1;
         Ok(())
     }
 
@@ -892,7 +1010,7 @@ impl Session {
         self.reconcile()?;
         let previous = self.pending.take();
         if (password.is_some() || intent != Intent::default())
-            && (!matches!(change, Change::Proxy { .. }) || self.adapter.is_none())
+            && (!matches!(change, Change::Proxy { .. }) || !self.vault.is_bound())
         {
             return Err(Problem::AttributionUnavailable);
         }
@@ -1103,9 +1221,8 @@ impl Session {
                 }
             }
         }
-        if matches!(change, Change::Rule { .. }) {
-            self.selections.clear();
-        }
+        // The in-memory application catalog reuses these tokens for later edits
+        // and shortcut picks. Each use still revalidates the native file.
         Ok(self.config().clone())
     }
 }

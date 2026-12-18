@@ -49,35 +49,35 @@
 }
 
 :root {
-    --background: oklch(0.985 0.004 265);
-    --foreground: oklch(0.145 0 0);
+    --background: #f5f7fb;
+    --foreground: #1c263a;
     --card: oklch(1 0 0);
     --card-foreground: oklch(0.145 0 0);
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.51 0.21 265);
+    --primary: #395ce6;
     --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
+    --secondary: #f1f4f9;
     --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
+    --muted: #f1f4f9;
+    --muted-foreground: #647087;
+    --accent: #f1f4f9;
     --accent-foreground: oklch(0.205 0 0);
     --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
+    --border: #e2e7ef;
+    --input: #d9dfeb;
+    --ring: #788ff9;
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
     --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
+    --chart-5: #252f42;
     --radius: 0.625rem;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
     --sidebar-primary: oklch(0.205 0 0);
     --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent: #f1f4f9;
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.708 0 0);
@@ -86,17 +86,17 @@
 .dark {
     --background: oklch(0.17 0.023 265);
     --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
+    --card: #192131;
     --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
+    --popover: #192131;
     --popover-foreground: oklch(0.985 0 0);
     --primary: oklch(0.79 0.115 265);
     --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
+    --secondary: #252f42;
     --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
+    --muted: #252f42;
+    --muted-foreground: #a8b4c9;
+    --accent: #252f42;
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
     --border: oklch(1 0 0 / 10%);
@@ -106,12 +106,12 @@
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
     --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
+    --chart-5: #252f42;
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-primary: oklch(0.488 0.243 264.376);
     --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent: #252f42;
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.556 0 0);
@@ -132,41 +132,99 @@
   .field {
     @apply grid min-w-0 gap-1.5 font-medium;
   }
-  .field input, .field select {
-    @apply h-10 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-sm font-normal outline-none focus:border-primary focus:ring-2 focus:ring-primary/20;
+  .field [data-slot="input"], .field select {
+    @apply h-9 text-sm font-normal;
+  }
+  .choice {
+    @apply flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 font-medium transition-colors hover:bg-muted/50 has-data-checked:border-primary/60 has-data-checked:bg-primary/5;
+  }
+  .choice-hint {
+    @apply mt-1 block text-xs font-normal leading-5 text-muted-foreground;
+  }
+  .tile {
+    @apply grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground;
+  }
+  .tile svg { @apply size-5; }
+  .subline {
+    @apply mt-0.5 truncate text-xs text-muted-foreground;
   }
 }
-.choice {
-  @apply flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 has-checked:border-primary/50 has-checked:bg-primary/5;
-}
-input[type="radio"], input[type="checkbox"] { accent-color: var(--primary); }
+input[type="checkbox"] { accent-color: var(--primary); }
 .dark { color-scheme: dark; }
-.tile {
-  @apply grid size-10 shrink-0 place-items-center rounded-xl border bg-muted/60 text-muted-foreground;
+[data-slot="dialog-content"] { @apply shadow-2xl shadow-black/15; }
+[data-slot="dialog-title"] { @apply font-semibold; }
+[data-slot="dialog-description"] { @apply text-[13px]; }
+.workspace-toolbar {
+  @apply flex shrink-0 flex-wrap items-center gap-3 border-b px-4 sm:px-5;
 }
-.tile svg { @apply size-5; }
+.workspace-toolbar [data-slot="tabs-list"] {
+  @apply h-14 gap-5 p-0;
+}
+.workspace-toolbar [data-slot="tabs-trigger"] {
+  @apply h-full flex-none gap-2 rounded-none border-0 px-0 text-muted-foreground after:bottom-0 after:bg-primary hover:text-foreground data-active:text-primary;
+}
+.tab-count {
+  @apply rounded-md bg-muted px-1.5 text-xs leading-5 tabular-nums;
+}
+[data-active] > .tab-count { @apply bg-primary/10; }
+.rule-grid {
+  @apply grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-2 px-3 text-sm sm:px-5;
+}
+.rule-head { @apply hidden border-b bg-muted py-2.5 text-xs font-medium text-muted-foreground; }
+@media (min-width: 768px) {
+  .rule-grid {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 5.25rem 5.75rem var(--controls, 8.5rem);
+  }
+  .with-toggle { --controls: 12rem; }
+  .rule-head { display: grid; }
+}
+@media (max-width: 805px) {
+  .workspace-toolbar { @apply gap-x-2 gap-y-2; }
+  .workspace-toolbar:has(input) { @apply pb-3; }
+  .workspace-toolbar [data-slot="tabs-list"] { @apply h-11 w-full justify-start; }
+}
+.launchpad {
+  background:
+    radial-gradient(ellipse at 0 0, #54cbff40, transparent 64%),
+    radial-gradient(ellipse at 94% 105%, #fbb3e548, transparent 67%),
+    linear-gradient(130deg, #738dff18, #978afa26);
+}
+.launch-item {
+  @apply flex w-full cursor-pointer flex-col items-center rounded-xl outline-offset-4 focus-visible:outline-2 disabled:cursor-default;
+}
+.launch-icon {
+  @apply relative grid size-16 place-items-center rounded-[23%] border border-white/60 bg-white/80 shadow-md shadow-indigo-950/10 transition-transform dark:border-white/15 dark:bg-slate-800/80;
+}
+.launch-icon img { @apply size-11; }
+.launch-item:enabled:hover .launch-icon { transform: translateY(-3px); }
+.launch-item:enabled:active .launch-icon { transform: scale(.95); }
+@media (max-width: 560px) {
+  .workspace-toolbar [data-slot="tabs-list"] { @apply gap-3; }
+  .tab-count { display: none; }
+}
 .route-art {
-  @apply relative flex items-center justify-center;
+  @apply relative mb-2 flex w-[min(21rem,50dvh)] items-center justify-center text-primary;
+  background: radial-gradient(circle, color-mix(in oklch, var(--primary) 18%, transparent) 1px, transparent 1.2px) center / 13px 13px;
 }
 .route-art::before {
   content: "";
   position: absolute;
-  inset: -38px -62px;
-  background: radial-gradient(circle, color-mix(in oklch, var(--primary) 27%, transparent) 1px, transparent 1.4px) center / 13px 13px;
-  mask-image: radial-gradient(ellipse, #000, transparent 70%);
+  inset: 0;
+  background: radial-gradient(ellipse, transparent 35%, var(--card) 80%);
 }
-.endpoint {
-  @apply relative grid size-12 place-items-center rounded-2xl border bg-card text-muted-foreground shadow-sm;
+.route-art > svg { @apply relative w-full opacity-60; }
+.route-art .node {
+  @apply absolute grid aspect-square w-[13%] place-items-center rounded-xl border bg-card shadow-sm;
 }
-.endpoint.hub {
-  @apply size-16 rounded-[20px] border-white/15 text-white shadow-lg shadow-blue-500/20;
-  background: linear-gradient(145deg, #528dfd, #3444d7);
+.node svg { width: 49%; height: 49%; }
+@media (max-height: 500px) {
+  .route-art { @apply mb-0 w-48; }
+  [data-slot="empty"] { @apply gap-3 py-3; }
+  .field select { @apply h-8 text-xs; }
 }
-.hub svg { @apply size-8; }
-.dotted-path {
-  @apply relative w-12 border-t-2 border-dotted border-primary/50;
-}
-.dotted-path::before {
-  content: "";
-  @apply absolute -top-1 left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-primary;
+@media (max-height: 380px) {
+  .workspace-toolbar [data-slot="tabs-list"] { @apply h-9; }
+  .workspace-toolbar:has(input) { @apply pb-1.5; }
+  .workspace-toolbar { @apply gap-y-1; }
+  [data-slot="dialog-description"] { @apply text-xs; }
 }

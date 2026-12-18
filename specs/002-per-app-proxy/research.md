@@ -22,6 +22,10 @@
 
 **实验边界** 只读实验使用 [TCP 连接表](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable)、[UDP 端点表](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedudptable) 与 [WFP 程序标识](https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmgetappidfromfilename0)交叉核对临时程序。UDP 表没有远端元组，出现多个符合条件的端点就终止实验。系统查询用 [DNS_QUERY_REQUEST3](https://learn.microsoft.com/en-us/windows/win32/api/windns/ns-windns-dns_query_request3) 指定独立回环服务器。生效的名称解析策略可能覆盖自定义服务器，因此发现策略时停止。观测结果见 [Windows 实验记录](../../native/windows/probe.md)。
 
+**构建边界** [Tauri 桌面前置条件](https://v2.tauri.app/start/prerequisites/)不含 [WDK](https://learn.microsoft.com/en-us/windows-hardware/drivers/download-the-wdk)。用户态实验只用 Windows SDK。若采用自编 WFP callout 驱动，只在驱动构建机需要 WDK。另一候选是 [WinDivert 预签名发行件](https://reqrypt.org/windivert-doc.html)。其进程号来自流和套接字事件，网络层数据包没有原始调用进程号。没有验证首包关联、服务代查前归属和失联回收前，不把已有签名视为满足接入条件。
+
+**系统解析候选** [DnsSetApplicationSettings](https://learn.microsoft.com/en-us/windows/win32/api/windns/nf-windns-dnssetapplicationsettings) 支持进程级独占服务器。实验让受控进程在 getaddrinfo 前选择端点，以不同地址区分解析路径和配置代次。该接口没有指定其他目标 PID 的参数。此方法可作为协作调用方对照，无法直接为从任意入口启动的未修改应用下发设置。
+
 ### macOS
 
 **决定** 选用签名的 Network Extension 系统扩展，优先实测 [NEAppProxyProvider](https://developer.apple.com/documentation/networkextension/neappproxyprovider) 与 [NEAppRule](https://developer.apple.com/documentation/networkextension/neapprule)。先在普通非托管设备验证按路径动态配置、不同来源的助手和应用已启动后改规则。区分低层 DNS 流与高层只提供目标主机名的连接，后者须证明通过指定代理解析。采用 [TN3134 部署条件](https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment)及[系统扩展分发要求](https://developer.apple.com/documentation/systemextensions)，核对授权项、团队签名、用户批准及独立分发公证。

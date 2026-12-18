@@ -1,42 +1,55 @@
 import { useEffect, useRef, useState } from "react"
-import { AppWindow, ArrowRight, Check, CircleAlert, KeyRound, Network, Pencil, Plus, RefreshCw, Search, Server, ShieldOff, Trash2, X } from "lucide-react"
+import { AppWindow, Check, CircleAlert, Globe, Info, KeyRound, Plus, RefreshCw, Search, Server, LayoutGrid, X } from "lucide-react"
+import { Launchpad } from "@/components/Launchpad"
+import { ApplicationPicker } from "@/components/ApplicationList"
+import { RowActions } from "@/components/RowActions"
+import { Badge } from "@/components/ui/badge"
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ProxyForm } from "@/components/ProxyForm"
 import { RuleForm, RuleList, RuleChange } from "@/components/RuleList"
 import {
-  address, mergeApplications, scanApplications, pickApplications, splitSelections, problem, newest, watchConfig, saveEdit, retryCleanup, retryCredentials,
-  type Confirmation, type Edit, type ProxyConfig, type Rule, type Selection, type Snapshot,
+  launchApplication, updateShortcuts, type ShortcutEdit, address, mergeApplications, scanApplications, pickApplications, splitSelections, problem, newest, watchConfig, saveEdit, retryCleanup, retryCredentials,
+  type CredentialStatus, type Confirmation, type Edit, type ProxyConfig, type Rule, type Selection, type Snapshot,
 } from "@/lib/proxy"
 
 type Editor =
-  | { type: "proxy"; proxy?: ProxyConfig }
-  | { type: "rule"; rule?: Rule; selections?: Selection[] }
+  | { type: "shortcut"; selections: Selection[] }
+  | { type: "proxy"; proxy?: ProxyConfig; credential?: CredentialStatus }
+  | { type: "rule"; rule?: Rule; proxyId?: string; selections?: Selection[] }
   | { type: "delete"; edit: Edit; title: string }
 
-function Empty({ rules, hasProxy, action, open }: {
+function GettingStarted({ rules, hasProxy, action, open }: {
   rules: boolean; hasProxy: boolean; action: string; open: () => void
 }) {
-  const Icon = rules ? AppWindow : Server
-  return (
-    <div className="empty-state flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
-      <div className="route-art" aria-hidden="true">
-        <div className="endpoint"><Icon /></div>
-        <div className="dotted-path" />
-        <div className="endpoint hub"><Network /></div>
-        <div className="dotted-path" />
-        <div className="endpoint"><Server /></div>
+  return <Empty className="gap-5 py-6">
+    <EmptyHeader>
+      <div className="route-art" aria-hidden>
+        <svg viewBox="0 0 360 138" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <path d="M76 39h22c27 0 18 30 46 30h72c28 0 19-30 46-30h20M76 99h22c27 0 18-30 46-30m72 0c28 0 19 30 46 30h20" />
+          <g fill="currentColor" stroke="none">
+            <circle cx="116" cy="46" r="3"/><circle cx="243" cy="92" r="3"/>
+          </g>
+        </svg>
+        <span className="node top-[12%] left-[10%] text-sky-500"><Globe /></span>
+        <span className="node bottom-[12%] left-[10%] text-violet-500"><AppWindow /></span>
+        <img src="./app-icon.svg" className="absolute w-[19%] rounded-[25%] shadow-lg shadow-blue-600/25" alt="" />
+        <span className="node top-[12%] right-[10%]"><Server /></span>
+        <span className="node right-[10%] bottom-[12%]"><Server /></span>
       </div>
-      <h2 className="mt-6 text-lg font-semibold">
-        {rules ? (hasProxy ? "为应用指定代理" : "从添加第一个代理开始") : "还没有代理服务器"}
-      </h2>
-      <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
-        {rules && hasProxy ? "从本机应用列表中多选程序，统一设置代理和故障策略。" :
-          "添加 HTTP 或 SOCKS5 代理，再为不同应用分别指定联网路径。"}
-      </p>
-      <Button className="mt-5 px-4" size="lg" onClick={open}><Plus />{action}</Button>
-    </div>
-  )
+      <EmptyTitle className="text-xl font-semibold">
+        {rules ? (hasProxy ? "为应用指定代理" : "先添加一个代理服务器") : "还没有代理服务器"}
+      </EmptyTitle>
+      <EmptyDescription>
+        {rules && hasProxy ? "可一次选择多个应用，共用同一个代理。" :
+          "添加 HTTP 或 SOCKS5 代理，再为应用分配联网路径。"}
+      </EmptyDescription>
+    </EmptyHeader>
+    <Button size="lg" className="px-5" onClick={open}><Plus />{action}</Button>
+  </Empty>
 }
 
 export function Workspace({ preview, windows }: { preview: boolean; windows?: boolean }) {
@@ -45,13 +58,25 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
   )
   const passwordRef = useRef<HTMLInputElement>(null)
   const [failure, setFailure] = useState("")
-  const [tab, setTab] = useState<"rules" | "proxies">("rules")
+  const [tab, setTab] = useState<"rules" | "proxies" | "shortcuts">("rules")
   const [editor, setEditor] = useState<Editor & { revision: number }>()
   const [pending, setPending] = useState<{ edit: Edit; prompt: Confirmation; revision: number }>()
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const [reload, setReload] = useState(0)
   const [query, setQuery] = useState("")
+  const searchRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    function focusSearch(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || !searchRef.current) return
+      if (document.querySelector('[role="dialog"]')) return
+      event.preventDefault()
+      searchRef.current.focus()
+      searchRef.current.select()
+    }
+    window.addEventListener("keydown", focusSearch)
+    return () => window.removeEventListener("keydown", focusSearch)
+  }, [])
   // Warm the Windows list while the proxy is being configured.
   const ready = !!config
   useEffect(() => {
@@ -81,11 +106,18 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
   }, [preview, reload])
 
   async function chooseFiles() {
-    if (busy || preview || editor?.type !== "rule" || !config) return
+    if (busy || preview || (editor?.type !== "rule" && editor?.type !== "shortcut") || !config) return
     setBusy(true)
     try {
-      const items = await pickApplications(!editor.rule)
+      const items = await pickApplications(editor.type === "shortcut" || !editor.rule)
       if (!items.length) return
+      if (editor.type === "shortcut") {
+        const used = new Set(config.shortcuts?.map(p => p.app.appKey))
+        const selected = items.filter(item => !used.has(item.app.appKey))
+        setError(selected.length === items.length ? "" : "已跳过快速启动中的应用。")
+        setEditor({ ...editor, selections: mergeApplications(editor.selections, selected) })
+        return
+      }
       const { fresh, duplicates } = splitSelections(items, config.rules.filter(r => r.id !== editor.rule?.id))
       setError(duplicates.length ? "已跳过有规则的应用 " + duplicates.map(r => r.app.location).join("、") : "")
       if (fresh.length) {
@@ -117,19 +149,47 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
 
   const rules = tab === "rules"
   const hasProxy = config.proxies.length > 0
-  const isEmpty = config[tab].length === 0
+  const isEmpty = (config[tab]?.length ?? 0) === 0
   const term = query.trim().toLowerCase()
   const matches = (...fields: string[]) => fields.some(value => value.toLowerCase().includes(term))
   const proxies = term ? config.proxies.filter(p => matches(p.name, p.kind, address(p))) : config.proxies
   const proxyIds = new Set(proxies.map(p => p.id))
+  const usage = new Map<string, number>()
+  if (!rules) for (const rule of config.rules) usage.set(rule.proxyId, (usage.get(rule.proxyId) ?? 0) + 1)
   const filtered = term ? config.rules.filter(rule => matches(rule.app.displayName, rule.app.location) || proxyIds.has(rule.proxyId)) : config.rules
+  const noResults = !(rules ? filtered : proxies).length
   const action = rules && hasProxy ? "添加规则" : "添加代理"
   const open = () => setEditor({ revision: config.revision, type: rules && hasProxy ? "rule" : "proxy" })
   const close = () => { setEditor(undefined); setPending(undefined); setError("") }
   const addingRules = editor?.type === "rule" && !editor.rule && !pending
-  const title = pending ? "确认变更" : editor?.type === "proxy"
+  const picking = addingRules || editor?.type === "shortcut"
+  const title = editor?.type === "shortcut" ? "添加到快速启动" : pending ? "确认变更" : editor?.type === "proxy"
     ? (editor.proxy ? "编辑代理" : "添加代理") : editor?.type === "rule"
       ? (editor.rule ? "编辑规则" : "添加规则") : "确认删除"
+
+  const launch = async (key: string) => {
+    if (preview || busy) return
+    setBusy(true)
+    setNotice("")
+    try {
+      setNotice(await launchApplication(config.revision, key))
+    } catch (e) { setNotice(problem(e, config)) }
+    finally { setBusy(false) }
+  }
+
+  const customize = async (change: ShortcutEdit) => {
+    if (preview || busy) return
+    setBusy(true)
+    try {
+      const next = await updateShortcuts(editor?.revision ?? config.revision, change)
+      setConfig(current => newest(current, next))
+      setNotice(change.kind === "pin" ? "已添加到快速启动。" : "")
+      close()
+    } catch (e) {
+      if (editor) setError(problem(e, config))
+      else setNotice(problem(e, config))
+    } finally { setBusy(false) }
+  }
 
   const submit = async (edit: Edit, confirmation?: string) => {
     if (preview || busy) return
@@ -141,10 +201,11 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
       const next = await saveEdit(edit, revision, confirmation, passwordRef.current?.value)
       setConfig(current => newest(current, next))
       setNotice("")
-      if (edit.command === "save_proxy" && !edit.request.id) setTab("proxies")
+      if (edit.command === "save_proxy" && !edit.request.id) setQuery("")
       if (edit.command === "save_rule") {
         setTab("rules")
-        if (!edit.request.id) setNotice(`已保存 ${edit.request.selectionIds.length} 条规则，均未启用。`)
+        if (!edit.request.id) setQuery("")
+        if (!edit.request.id) setNotice(`已保存 ${edit.request.selectionIds.length} 条规则。点击启动按钮即可按规则打开应用。`)
       }
       close()
     } catch (e) {
@@ -158,7 +219,7 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
         if (issue?.code === "credentialRequired" && edit.command === "set_rule_enabled") {
           const target = config.rules.find(rule => rule.id === edit.request.id)
           const proxy = config.proxies.find(p => p.id === target?.proxyId)
-          if (proxy) setEditor({ revision: config.revision, type: "proxy", proxy })
+          if (proxy) setEditor({ revision: config.revision, type: "proxy", proxy, credential: config.credentials?.[proxy.id] })
         }
         if (issue?.code === "missingSelection" && editor?.type === "rule") {
           const stale = editor.selections?.find(s => s.selectionId === issue.selectionId)
@@ -180,107 +241,138 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-5 sm:px-9 sm:py-6">
-      <div className="flex items-center gap-3">
-        <div className="flex gap-1 rounded-xl border bg-card p-1" aria-label="配置分类">
-          {(["rules", "proxies"] as const).map(key => {
-            const Icon = key === "rules" ? AppWindow : Server
-            return <Button key={key} variant="ghost" aria-pressed={key === tab}
-              className="px-3 text-muted-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary"
-              onClick={() => { setTab(key); setNotice(""); setQuery("") }}>
-              <Icon />{key === "rules" ? "应用规则" : "代理服务器"}
-              <span className="text-xs tabular-nums">{config[key].length}</span>
-            </Button>
-          })}
-        </div>
-        {!isEmpty && <Button className="ml-auto" size="lg" disabled={locked} onClick={open}><Plus />{action}</Button>}
-      </div>
-      <div className="flex items-center gap-2 rounded-lg bg-primary/6 px-3 py-2.5 text-xs leading-5 text-foreground">
-        <ShieldOff className="size-4 shrink-0 text-primary" />
-        {loss ? <>
+    <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 px-4 pt-4 sm:px-7 sm:pt-6">
+      {loss && <div className="flex items-center gap-3 rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          <CircleAlert className="size-4 shrink-0" />
           <p role="alert" className="flex-1">
             {loss.reason === "componentLost" ? "执行组件已失联。" : loss.reason === "attributionUnavailable" ? "无法确认应用的网络请求来源。" : "无法确认实际生效的规则。"}
             {locked ? "可能还有规则或监听未释放，应用可能直接联网。" : "已完成清理。请在系统能力恢复后重新启用受影响的规则。"}
           </p>
           {locked && <Button variant="outline" size="sm" disabled={busy} onClick={() => retryRelease()}><RefreshCw />重试清理</Button>}
-        </> : <p>{preview ? "浏览器预览 · 仅可查看表单，无法保存配置或启用代理。" :
-          !config.canEnable && config.generation == null ? "仅配置模式 · 尚未接入系统代理，应用仍按原路径联网。" :
-          "仅在规则已生效且执行组件正常时提供保护。新连接会重新尝试指定的代理。"}</p>}
-      </div>
+      </div>}
       {config.credentialCleanupPending && <div className="flex items-center gap-2 text-xs text-destructive" role="alert">
         <p className="flex-1">旧密码尚未从本机凭据库清除，已停止使用。请解锁凭据库后重试。</p>
         <Button variant="outline" disabled={busy || locked} onClick={() => retryRelease(true)}>重试清除</Button>
       </div>}
-      {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
-      <fieldset disabled={locked} className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border bg-card shadow-xs">
-        <h1 className="sr-only">{rules ? "应用规则" : "代理服务器"}</h1>
-        {!isEmpty && <div className="flex items-center gap-2 border-b px-4 py-2">
-          <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <input className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none focus-visible:underline"
-            aria-label={rules ? "查找规则" : "查找代理"} value={query} onChange={e => setQuery(e.target.value)}
-            placeholder={rules ? "查找应用、路径或代理" : "查找代理名称、类型或地址"} />
-          {query && <button type="button" aria-label="清除筛选" onClick={() => setQuery("")}><X className="size-4" /></button>}
-          {!rules && hasProxy && <Button variant="ghost" size="sm" className="text-primary" onClick={() => setEditor({ revision: config.revision, type:"rule" })}>添加规则<ArrowRight /></Button>}
-        </div>}
-        {isEmpty ? <Empty rules={rules} hasProxy={hasProxy} action={action} open={open} /> :
-          !(rules ? filtered : proxies).length ? <p role="status" className="m-auto p-6 text-sm text-muted-foreground">没有匹配的{rules ? "规则" : "代理"}</p> :
-          rules ? <RuleList config={{ ...config, rules: filtered }} busy={busy}
-            onToggle={(id, enabled) => submit({ command: "set_rule_enabled", request: { id, enabled } })}
-            onEdit={rule => setEditor({ revision: config.revision, type: "rule", rule })}
-            onDelete={rule => setEditor({ revision: config.revision, type: "delete", title: rule.app.displayName, edit: { command: "delete_rule", request: { id:rule.id } } })} />
-          : <ul className="divide-y">{proxies.map(p => {
-            const refs = config.rules.filter(r => r.proxyId === p.id)
-            return <li key={p.id} className="flex items-center gap-3 px-5 py-4">
-              <div className="tile"><Server /></div>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <strong className="text-sm font-medium break-all">{p.name}</strong>
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{p.kind.toUpperCase()}</span>
-                  {p.auth.mode === "password" && <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                    <KeyRound aria-label="需要登录" className="size-3.5" />
-                    {config.canEnable && (config.credentials?.[p.id]?.needsPassword ? "缺少密码" : config.credentials?.[p.id]?.remember ? "已记住" : "仅本次")}
-                  </span>}
-                </div>
-                <p className="mt-1 font-mono text-xs break-all text-muted-foreground">{address(p)}</p>
-              </div>
-              <span className="text-xs text-muted-foreground">{refs.length} 条规则</span>
-              <Button variant="ghost" size="icon" aria-label={"编辑代理 " + p.name} onClick={() => setEditor({ revision: config.revision, type:"proxy",proxy:p })}><Pencil /></Button>
-              <Button variant="ghost" size="icon" aria-label={"删除代理 " + p.name} onClick={() => setEditor({ revision: config.revision, type:"delete", title:p.name,edit:{command:"delete_proxy",request:{id:p.id}} })}><Trash2 /></Button>
-            </li>
-          })}</ul>}
-      </fieldset>
+      {notice && <p role="status" className="flex items-center justify-between gap-2 rounded-lg bg-accent px-3 py-1 text-sm">{notice}
+        <Button variant="ghost" size="icon-sm" aria-label="关闭提示" onClick={() => setNotice("")}><X /></Button>
+      </p>}
+      <Tabs value={tab} onValueChange={key => {
+        if (key !== "rules" && key !== "proxies" && key !== "shortcuts") return
+        setTab(key)
+        setNotice("")
+        setQuery("")
+      }} className="min-h-36 flex-1 gap-0 overflow-hidden rounded-xl border bg-card shadow-xs">
+        <div className="workspace-toolbar">
+          <TabsList aria-label="配置分类" variant="line">
+            {(["rules", "proxies", "shortcuts"] as const).map(key => {
+              const Icon = key === "rules" ? AppWindow : key === "proxies" ? Server : LayoutGrid
+              return <TabsTrigger key={key} value={key}>
+                <Icon />{key === "rules" ? "应用规则" : key === "proxies" ? "代理服务器" : "快速启动"}
+                <span className="tab-count">{config[key]?.length ?? 0}</span>
+              </TabsTrigger>
+            })}
+          </TabsList>
+          {!isEmpty && <>
+            <div className="relative ml-auto min-w-0 flex-1 sm:max-w-64">
+              <Search aria-hidden className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input ref={searchRef} className="h-9 bg-muted/60 pr-9 pl-9 text-sm" aria-keyshortcuts="Control+k Meta+k"
+                aria-label={rules ? "查找规则" : tab === "shortcuts" ? "查找快捷应用" : "查找代理"} value={query} onChange={e => setQuery(e.target.value)}
+                onKeyDown={e => { if (e.key === "Escape") setQuery("") }}
+                placeholder={tab !== "proxies" ? "查找应用、路径或代理" : "查找名称、类型或地址"} />
+              {query ? <Button className="absolute top-1 right-1" size="icon-sm" variant="ghost" aria-label="清除筛选" onClick={() => {
+                setQuery("")
+                searchRef.current?.focus()
+              }}><X /></Button> : <kbd className="pointer-events-none absolute top-2 right-2 hidden rounded border bg-card px-1 text-[11px] text-muted-foreground min-[900px]:block">Ctrl K</kbd>}
+            </div>
+            {tab !== "shortcuts" && <Button size="lg" disabled={locked || busy} onClick={open}><Plus />{action}</Button>}
+          </>}
+        </div>
+        <TabsContent key={tab} value={tab} className="flex min-h-0 flex-col overflow-y-auto">
+          {tab === "shortcuts" ? <Launchpad config={config} term={term} busy={busy || preview || locked} onLaunch={launch}
+            onAdd={() => setEditor({ type: "shortcut", revision: config.revision, selections: [] })}
+            onRemove={key => customize({ kind: "remove", key })} /> : <fieldset disabled={locked} className={noResults ? "my-auto min-w-0" : "min-w-0"}>
+            <h1 className="sr-only">{rules ? "应用规则" : "代理服务器"}</h1>
+            {isEmpty ? <GettingStarted rules={rules} hasProxy={hasProxy} action={action} open={open} /> :
+              noResults ? <Empty>
+                <Search className="size-7 text-muted-foreground" />
+                <p role="status">没有匹配的{rules ? "规则" : "代理"}</p>
+                <Button variant="outline" size="sm" onClick={() => { setQuery(""); searchRef.current?.focus() }}>清除筛选</Button>
+              </Empty> :
+              rules ? <RuleList config={{ ...config, rules: filtered }} busy={busy}
+                onLaunch={launch} onPin={ruleId => customize({ kind: "pin", ruleId })}
+                onToggle={(id, enabled) => submit({ command: "set_rule_enabled", request: { id, enabled } })}
+                onEdit={rule => setEditor({ revision: config.revision, type: "rule", rule })}
+                onDelete={rule => setEditor({ revision: config.revision, type: "delete", title: rule.app.displayName, edit: { command: "delete_rule", request: { id:rule.id } } })} />
+              : <ul className="divide-y">{proxies.map(p => (
+                <li key={p.id} className="flex items-center gap-2 px-3 py-3 hover:bg-muted/60 sm:gap-3 sm:px-5">
+                  <div className="tile bg-primary/8 text-primary"><Server /></div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="truncate text-sm font-medium" title={p.name}>{p.name}</strong>
+                      <Badge variant="secondary" className="rounded-md text-[11px]">{p.kind.toUpperCase()}</Badge>
+                      {p.auth.mode === "password" && <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                        <KeyRound aria-label="需要登录" className="size-3.5" />
+                        {(config.credentials?.[p.id]?.needsPassword ? "缺少密码" : config.credentials?.[p.id]?.remember ? "已记住" : "仅本次")}
+                      </span>}
+                    </div>
+                    <p className="mt-1 truncate font-mono text-xs text-muted-foreground" title={address(p)}>{address(p)}</p>
+                  </div>
+                  <span className="text-xs text-muted-foreground">{usage.get(p.id) ?? 0} 条规则</span>
+                  <Button size="sm" variant="outline" aria-label={"为 " + p.name + " 添加规则"} disabled={busy}
+                    onClick={() => setEditor({ revision: config.revision, type: "rule", proxyId: p.id })}><Plus />添加规则</Button>
+                  <RowActions label={"代理 " + p.name} busy={busy}
+                    onEdit={() => setEditor({ revision: config.revision, type: "proxy", proxy: p, credential: config.credentials?.[p.id] })}
+                    onDelete={() => setEditor({ revision: config.revision, type: "delete", title: p.name,
+                      edit: { command: "delete_proxy", request: { id: p.id } } })} />
+                </li>
+              ))}</ul>}
+          </fieldset>}
+        </TabsContent>
+      </Tabs>
+      <footer className="flex items-center gap-2 pb-3 text-xs leading-5 text-muted-foreground">
+        <Info className="size-3.5 shrink-0" />
+        <p>{preview ? "浏览器预览 · 无法保存配置或启用代理" : loss ? "请检查受影响的规则，应用可能直接联网。" :
+          !config.canEnable && config.generation == null ? "仅通过本工具启动时传入代理。普通应用需支持代理环境变量。" :
+          "仅在规则已生效且执行组件正常时提供保护。"}</p>
+      </footer>
       {(editor || pending) && !locked && <Dialog open onOpenChange={value => { if (!value && !busy) close() }}>
         <DialogContent showCloseButton={!busy}
-          initialFocus={addingRules ? () => document.querySelector<HTMLInputElement>('#edit input[type="search"]') : undefined}
-          className={`max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 ${addingRules ? "max-md:gap-2 sm:max-w-[min(54rem,calc(100vw-2rem))]" : "sm:max-w-md"}`}>
+          initialFocus={picking ? () => document.querySelector<HTMLInputElement>('[role="dialog"] input[type="search"]') : undefined}
+          className={`max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-5 ${picking ? "max-md:gap-2 sm:max-w-[min(54rem,calc(100vw-2rem))]" : "sm:max-w-md"}`}>
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
-            <DialogDescription className={addingRules ? "max-md:sr-only" : undefined}>{pending ? "以下应用将受影响，请核对后确认。" :
+            <DialogDescription className={picking ? "max-md:sr-only" : undefined}>{pending ? "以下应用将受影响，请核对后确认。" :
               editor?.type === "delete" ? "移除后将无法恢复此配置。" :
-                preview ? "浏览器预览不保存配置。" : config.effective?.length ? "变更生效后仅影响新连接。" : "仅保存到本机，不会改变当前联网方式。"}</DialogDescription>
+                preview ? "浏览器预览不保存配置。" : config.effective?.length ? "变更生效后仅影响新连接。" : "从本工具启动时应用规则，外部启动保持原设置。"}</DialogDescription>
           </DialogHeader>
-          {pending && <div className="space-y-2">
-            <ul aria-label="变更影响范围" className="max-h-40 space-y-1 overflow-y-auto text-sm">
-              {pending.prompt.affected.map(path => <li key={path} className="break-all">{path}</li>)}
-            </ul>
-            <RuleChange config={config} edit={pending.edit} />
-            {pending.edit.command === "set_rule_enabled" && <p className="text-sm leading-6">
-              {pending.edit.request.enabled
-                ? "启用后，本程序及继承规则的子进程的新连接会使用指定代理。系统可能要求授权，并按需在本机临时监听转发连接。停用最后一条规则后停止接收，已有连接结束后释放。"
-                : "停用后，新连接将重新匹配上级规则，没有上级规则时恢复原路径。"}
-            </p>}
-            {pending.prompt.mayRestore && <p className="text-destructive">恢复原路径可能直接联网。</p>}
-          </div>}
-          <div hidden={!!pending}>
-            {editor?.type === "proxy" && <ProxyForm proxy={editor.proxy} onSubmit={submit} canLogin={!preview && config.canEnable}
-              credential={editor.proxy && config.credentials?.[editor.proxy.id]} vaultAvailable={config.vaultAvailable} passwordRef={passwordRef} />}
-            {editor?.type === "rule" && <RuleForm key={editor.rule?.id} rule={editor.rule} selections={editor.selections}
-              config={config} onSubmit={submit} onPick={chooseFiles} disabled={busy || preview}
-              preview={preview} onChange={selections => { setEditor({ ...editor, selections }); setError("") }} />}
-            {editor?.type === "delete" && <p className="break-all">{editor.title}</p>}
+          <div className="-mx-5 -my-1 grid min-h-0 gap-3 overflow-y-auto px-5 py-1">
+            {pending && <div className="space-y-2">
+              <ul aria-label="变更影响范围" className="max-h-40 space-y-1 overflow-y-auto text-sm">
+                {pending.prompt.affected.map(path => <li key={path} className="break-all">{path}</li>)}
+              </ul>
+              <RuleChange config={config} edit={pending.edit} />
+              {pending.edit.command === "set_rule_enabled" && <p className="text-sm leading-6">
+                {pending.edit.request.enabled
+                  ? "启用后，本程序及继承规则的子进程的新连接会使用指定代理。系统可能要求授权，并按需在本机临时监听转发连接。停用最后一条规则后停止接收，已有连接结束后释放。"
+                  : "停用后，新连接将重新匹配上级规则，没有上级规则时恢复原路径。"}
+              </p>}
+              {pending.prompt.mayRestore && <p className="text-destructive">恢复原路径可能直接联网。</p>}
+            </div>}
+            <div hidden={!!pending} className="min-w-0">
+              {editor?.type === "proxy" && <ProxyForm proxy={editor.proxy} onSubmit={submit} canLogin={!preview} windows={windows}
+                credential={editor.credential} vaultAvailable={config.vaultAvailable} passwordRef={passwordRef} />}
+              {editor?.type === "shortcut" && <ApplicationPicker selected={editor.selections} rules={config.shortcuts ?? []}
+                disabled={busy || preview} preview={preview} onPick={chooseFiles}
+                onChange={selections => { setEditor({ ...editor, selections }); setError("") }} />}
+              {editor?.type === "rule" && <RuleForm key={editor.rule?.id} rule={editor.rule} initialProxyId={editor.proxyId} selections={editor.selections}
+                config={config} onSubmit={submit} onPick={chooseFiles} disabled={busy || preview}
+                preview={preview} onChange={selections => { setEditor({ ...editor, selections }); setError("") }} />}
+              {editor?.type === "delete" && <p className="break-all">{editor.title}</p>}
+            </div>
+            {error && <p role="alert" className="text-sm break-all text-destructive">{error}</p>}
           </div>
-          {error && <p role="alert" className="text-sm break-all text-destructive">{error}</p>}
-          <DialogFooter className="sticky -bottom-5 z-10 -mx-5 -mb-5 flex-row justify-end border-t bg-background px-5 py-3">
+          <DialogFooter className="-mx-5 -mb-5 flex-row justify-end border-t bg-popover px-5 py-3 [&_button]:min-w-16">
             <Button variant="outline" disabled={busy} onClick={() => {
               if (passwordRef.current) passwordRef.current.value = ""
               if (pending && editor) { setPending(undefined); setError("") }
@@ -288,6 +380,8 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
             }}>{pending && editor ? "返回" : "取消"}</Button>
             {pending ? <Button disabled={busy} onClick={() => submit(pending.edit,pending.prompt.confirmation)}><Check />确认变更</Button>
               : editor?.type === "delete" ? <Button variant="destructive" disabled={busy} onClick={() => submit(editor.edit)}>删除</Button>
+              : editor?.type === "shortcut" ? <Button disabled={preview || busy || !editor.selections.length}
+                onClick={() => customize({ kind: "add", selectionIds: editor.selections.map(s => s.selectionId) })}>添加所选应用</Button>
               : <Button form="edit" type="submit" disabled={preview || busy || (editor?.type === "rule" && !editor.selections?.length && !editor.rule)}>{busy ? "请稍候…" : editor?.type === "rule" && (editor.selections?.length ?? 0) > 1 ? `保存 ${editor.selections?.length} 条规则` : "保存"}</Button>}
           </DialogFooter>
         </DialogContent>

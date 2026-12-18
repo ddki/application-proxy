@@ -1,7 +1,7 @@
 // Runs an isolated browser with synthetic IPC data and no desktop permissions.
 import { build } from "vite"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, writeFileSync, rmSync, realpathSync } from "node:fs"
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, writeFileSync, rmSync, realpathSync } from "node:fs"
 import { join, resolve, dirname, basename } from "node:path"
 import { pathToFileURL } from "node:url"
 import { tmpdir } from "node:os"
@@ -39,6 +39,7 @@ const [{ output }] = await build({
 }).then(result => Array.isArray(result) ? result : [result])
 const app = output.find(file => file.type === "chunk")
 const css = output.find(file => file.fileName.endsWith(".css"))
+copyFileSync(resolve("public/app-icon.svg"), join(work, "app-icon.svg"))
 writeFileSync(join(work, "test.js"), app.code)
 writeFileSync(join(work, "test.css"), css.source)
 writeFileSync(join(work, "index.html"),
