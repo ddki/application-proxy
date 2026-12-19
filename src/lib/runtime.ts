@@ -4,6 +4,7 @@ interface RuntimeInfo {
   platform: string
   arch: string
   version: string
+  updates?: boolean
 }
 
 export type Runtime =
@@ -19,4 +20,14 @@ export async function readRuntime(): Promise<Runtime> {
   } catch {
     return { state: "error" }
   }
+}
+
+export function checkUpdate() {
+  if (!isTauri()) return Promise.reject(new Error("preview"))
+  return invoke<string | null>("check_update")
+}
+
+export function installUpdate(version: string) {
+  if (!isTauri()) return Promise.reject(new Error("preview"))
+  return invoke<void>("install_update", { version })
 }

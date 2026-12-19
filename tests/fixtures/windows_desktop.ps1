@@ -66,6 +66,16 @@ function Test-Window([bool]$restart) {
             $root.FindAll($children, $mine) | Where-Object { $_.Current.ClassName -eq 'Tauri Window' }
         }
         $null = Wait-ForUi 'isolated configuration' { Test-Path -LiteralPath (Join-Path $profileDir 'writer.lock') }
+        $launchTab = Find-Widget '快速启动' 'TabItem'
+        if (!$launchTab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) {
+            throw 'Expected launchpad on startup'
+        }
+        $null = Wait-ForUi 'switch to rules' {
+            $rulesTab = Find-Widget '应用规则' 'TabItem'
+            $select = $rulesTab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
+            if ($select.Current.IsSelected) { return $true }
+            $select.Select()
+        }
         if (!$restart) {
             Invoke-Widget '添加代理'
             Set-FieldValue '代理名称' 'Test Office'

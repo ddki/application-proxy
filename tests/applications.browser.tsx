@@ -24,13 +24,21 @@ const saves: string[][] = []
 const exits: string[] = []
 const launches: string[] = []
 let pins: typeof items = []
+let updates = 0
+let installs = 0
 let logins = 0
 let scans = 0
 let folders: {id: string; path: string}[] = []
 let removed = false
 Object.defineProperty(window, "isTauri", { value: true, configurable: true })
 mockIPC((command, args) => {
-  if (command === "runtime_info") return { platform: "fixture", arch: "test", version: "1" }
+  if (command === "runtime_info") return { platform: "fixture", arch: "test", version: "1.0.0", updates: true }
+  if (command === "check_update") return ++updates === 1 ? "1.0.1" : null
+  if (command === "install_update") {
+    if ((args as { version: string }).version !== "1.0.1") throw new Error("wrong version")
+    installs++
+    return Promise.reject("invalid")
+  }
   if (command === "request_exit") {
     const { action, token } = args as { action: string; token?: string }
     if (action !== "request" && token !== "token") throw new Error("Unexpected exit token")
@@ -136,6 +144,23 @@ async function check(label: string, condition: () => unknown) {
 }
 
 async function run() {
+  const tab = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button[role=tab]")).find(el => el.textContent?.includes(label))!
+  await check("default launchpad", () => button("添加应用") && document.querySelector("[role=tab]") === tab("快速启动"))
+  const available = () => document.querySelector<HTMLButtonElement>('[aria-label="有新版本 v1.0.1"]')
+  await check("auto check", () => available() && updates === 1)
+  available()!.click()
+  await check("offer", () => button("稍后"))
+  button("稍后")!.click()
+  await check("defer", () => !document.querySelector("[role=dialog]") && installs === 0)
+  available()!.click()
+  await check("offer again", () => button("下载并安装"))
+  button("下载并安装")!.click()
+  await check("failed update", () => installs === 1 && button("重新检查"))
+  button("重新检查")!.click()
+  await check("current version", () => document.body.textContent?.includes("暂时没有可用更新"))
+  button("关闭")?.click()
+  await check("close updates", () => !document.querySelector("[role=dialog]"))
+  tab("应用规则").click()
   await check("open", () => button("添加规则"))
   await check("desktop layout", () => {
     const panel = document.querySelector<HTMLElement>('[role="tabpanel"]')
@@ -278,7 +303,6 @@ async function run() {
   await check("clean", () => !document.querySelector("[role=dialog]") && !button("重试清理") && document.body.textContent?.includes("已完成清理") && !button("添加规则")!.disabled)
   snapshot = { ...config, revision: 2, sequence: 6, canEnable: false, vaultAvailable: true, proxies: activated.proxies }
   document.dispatchEvent(new Event("visibilitychange"))
-  const tab = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button[role=tab]")).find(el => el.textContent?.includes(label))!
   tab("代理服务器").click()
   const editProxy = () => document.querySelector<HTMLButtonElement>('button[aria-label="编辑代理 Office"]')
   await check("edit proxy", editProxy)
@@ -337,6 +361,10 @@ async function run() {
   await check("launch status", () => document.body.textContent?.includes("独立的 Firefox") && launches.join() === "已有")
   named("固定到快速启动 已有.exe")!.click()
   await check("pinned", () => named("固定到快速启动 已有.exe")?.disabled && pins.length === 1)
+  await check("floating notice", () => {
+    const toast = document.querySelector('[role=status]')
+    return toast && getComputedStyle(toast).position === "fixed"
+  })
   tab("快速启动").click()
   await check("pad", () => named("启动 已有") && button("添加应用"))
   button("添加应用")!.click()

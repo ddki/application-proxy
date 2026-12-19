@@ -356,14 +356,16 @@ pub(crate) struct RuntimeInfo {
     version: &'static str,
     platform: &'static str,
     arch: &'static str,
+    updates: bool,
 }
 
 #[tauri::command]
-pub(crate) fn runtime_info() -> RuntimeInfo {
+pub(crate) fn runtime_info(app: AppHandle) -> RuntimeInfo {
     RuntimeInfo {
         version: env!("CARGO_PKG_VERSION"),
         platform: proxy_core::platform_name(std::env::consts::OS),
         arch: std::env::consts::ARCH,
+        updates: crate::updates::supported(&app),
     }
 }
 
@@ -709,4 +711,35 @@ fn credential_ipc_rejects_unrelated_fields_and_invalid_operations() {
     assert_eq!(intent.action, Action::Replace);
     assert!(!intent.remember);
     assert!(secret.is_some());
+}
+
+#[tauri::command]
+pub(crate) async fn check_update(app: AppHandle) -> Result<Option<String>, &'static str> {
+    if !crate::updates::supported(&app) {
+        return Err("unsupported");
+    }
+    tauri::async_runtime::spawn_blocking(crate::updates::check)
+        .await
+        .map_err(|_| "check")?
+}
+
+#[tauri::command]
+pub(crate) async fn install_update(app: AppHandle, version: String) -> Result<(), &'static str> {
+    if !crate::updates::supported(&app) {
+        return Err("unsupported");
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Desktop>();
+        let _guard = crate::updates::reserve()?;
+        let mut installer = crate::updates::prepare(&version)?;
+        let mut owner = state.0.lock().map_err(|_| "busy")?;
+        owner.writable().map_err(|_| "busy")?;
+        installer.confirm()?;
+        owner.exit = Exit::Exiting;
+        drop(owner);
+        finish_exit(&app, Instant::now());
+        Ok(())
+    })
+    .await
+    .map_err(|_| "install")?
 }

@@ -5,6 +5,8 @@
   "windows": ["main"],
   "permissions": [
     "allow-runtime-info",
+    "allow-check-update",
+    "allow-install-update",
     "allow-request-exit",
     "allow-proxy-snapshot",
     "allow-pick-application",

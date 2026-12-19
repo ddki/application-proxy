@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { Info, LogOut, Moon, RefreshCw, Sun } from "lucide-react"
+import { UpdateControl } from "@/components/UpdateControl"
 import { Workspace } from "@/components/Workspace"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -44,6 +45,13 @@ function ExitControl({ ready }: { ready: boolean }) {
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
+    function quit(event: KeyboardEvent) {
+      if (ready && !document.querySelector('[role="dialog"][data-open]') && event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "q") {
+        event.preventDefault()
+        if (!event.repeat) void requestExit("request").catch(() => setError(true))
+      }
+    }
+    window.addEventListener("keydown", quit)
     let active = true
     const registration = onExitRequest(next => {
       if (!active) return
@@ -63,11 +71,12 @@ function ExitControl({ ready }: { ready: boolean }) {
     }
     return () => {
       active = false
+      window.removeEventListener("keydown", quit)
       for (const subscription of [registration, progress]) {
         void subscription.then(stop => stop()).catch(() => {})
       }
     }
-  }, [])
+  }, [ready])
 
   async function respond(action: "confirm" | "cancel") {
     if (busy || !token) return
@@ -153,6 +162,7 @@ export function App() {
           <span className="font-semibold tracking-tight">Application Proxy</span>
           {runtime.state === "ready" && <Badge variant="secondary">v{runtime.info.version}</Badge>}
           <div className="ml-auto flex items-center gap-1 text-muted-foreground">
+            {runtime.state === "ready" && runtime.info.updates && <UpdateControl current={runtime.info.version} />}
             <RuntimeDialog runtime={runtime} />
             <Button variant="ghost" size="icon" title={dark ? "切换浅色主题" : "切换深色主题"} aria-label={dark ? "切换浅色主题" : "切换深色主题"} onClick={() => setDark(!dark)}>
               {dark ? <Sun /> : <Moon />}

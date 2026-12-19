@@ -109,7 +109,9 @@ def exercise(folder):
         wait(server, "Vite", web, 45)
         print("Linux web ready", flush=True)
     with launch("mise", "run", "dev") as app:
-        find(app, "添加代理", "push button", timeout=300)
+        find(app, "快速启动", "page tab", timeout=300)
+        click(app, "应用规则", "page tab")
+        find(app, "添加代理", "push button")
         subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Application Proxy$",
                         "windowfocus", "--sync"], check=True)
         click(app, "运行信息", "combo box")
@@ -136,6 +138,7 @@ def exercise(folder):
         quit_app(app)
         print("Linux dev: native scan, multiple selection, save and exit OK", flush=True)
     with launch("target/release/application-proxy") as app:
+        click(app, "应用规则", "page tab")
         find(app, "编辑规则 true", "push button")
         find(app, "编辑规则 false", "push button")
         assert json.loads(config.read_bytes()) == saved

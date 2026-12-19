@@ -1,0 +1,66 @@
+name: Windows release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Test a version such as v0.2.0 without publishing'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate tag and prepare the build copy
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: ./scripts/prepare-release.ps1 -Tag $env:RELEASE_TAG
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - run: mise run setup
+      - run: mise run check
+      - run: mise run test
+      - run: mise run test-ui
+      - run: mise run test-windows-msi
+      - run: mise run test-windows-update
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64
+          if-no-files-found: error
+          path: |
+            target/windows/application-proxy.exe
+            target/windows/application-proxy.msi
+            target/windows/application-proxy.msi.sha256
+
+  publish:
+    if: github.event_name == 'push' && github.repository == 'ddki/application-proxy'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x64
+      - name: Verify tag and publish tested assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq '.sha')" = "$GITHUB_SHA"
+          test "$(sha256sum application-proxy.msi | cut -d' ' -f1)" = "$(tr -d '[:space:]' < application-proxy.msi.sha256 | tr A-F a-f)"
+          gh release create "$TAG" --verify-tag --generate-notes --title "Application Proxy $TAG" \
+            application-proxy.exe application-proxy.msi application-proxy.msi.sha256

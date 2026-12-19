@@ -1,6 +1,8 @@
 fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         "runtime_info",
+        "check_update",
+        "install_update",
         "request_exit",
         "proxy_snapshot",
         "pick_application",

@@ -2,7 +2,7 @@
 
 基于 Tauri 2 的桌面应用。**仅在从 Application Proxy 启动应用时传入代理设置。** 直接从开始菜单、桌面快捷方式或原程序打开，不会触发本工具的规则。不会改写系统代理、浏览器安装目录、已有快捷方式或默认浏览器配置。
 
-首次使用时点击「添加代理」。保存后，在「应用规则」中点击「添加规则」，或直接从「代理服务器」中的某一行添加规则，自动选中对应的代理。列表较长时按 Ctrl+K 或 ⌘K 聚焦搜索，按 Esc 清空筛选。点击规则右侧的播放图标即可按规则启动，图钉可将它固定到「快速启动」。
+默认打开「快速启动」。首次配置时切换到「应用规则」，点击「添加代理」。保存后，在「应用规则」中点击「添加规则」，或直接从「代理服务器」中的某一行添加规则，自动选中对应的代理。列表较长时按 Ctrl+K 或 ⌘K 聚焦搜索，按 Esc 清空筛选。点击规则右侧的播放图标即可按规则启动，图钉可将它固定到「快速启动」。
 
 「快速启动」支持多选、搜索和一键启动。没有规则的图标按原方式启动。点击「编辑」再选择图标即可移除快捷项，原程序和代理规则都会保留。
 
@@ -18,7 +18,24 @@ Windows 的「添加规则」支持程序图标和「扫描目录」。搜索框
 
 首次启动会在后台读取应用列表，之后在内存中复用。Windows 将目录设置保存在 `%APPDATA%\dev.application-proxy.desktop\scan-folders.json`，程序名称、路径和图标缓存在 `%LOCALAPPDATA%\dev.application-proxy.desktop\applications-v1.json`，有效期为 24 小时。安装新应用后可点击搜索框右侧的刷新按钮。退出后可删除缓存文件，下次运行会重建。规则页支持按应用、程序路径、代理名称和地址搜索。
 
-Windows 文件选择使用系统 Windows PowerShell 和 Windows Forms，macOS 使用系统选择面板，Linux 使用 Zenity。应用列表来自 Windows 开始菜单和 App Paths、macOS 应用目录或 Linux 桌面启动项。扫描不会启动这些应用。关闭窗口、使用退出菜单或点击右上角退出按钮都需要确认。Windows 和 Linux 还可按 Ctrl+Q。启用账号密码后，默认只保留本次密码，可选择在系统凭据库记住。Windows 的认证启动会在回环地址临时开放 SOCKS5 端口，由系统核对连接属于此次启动的进程或其子进程，再与上游进行 SOCKS5 认证或 HTTP CONNECT Basic 认证。HTTP 登录在首次隧道请求时完成。需要认证时请保持本工具运行，目标主进程或本工具退出后转发停止。其他平台尚未提供认证启动。浏览器预览不读写本机配置。详见[验证记录](specs/002-per-app-proxy/validation.md)。
+Windows 文件选择使用系统 Windows PowerShell 和 Windows Forms，macOS 使用系统选择面板，Linux 使用 Zenity。应用列表来自 Windows 开始菜单和 App Paths、macOS 应用目录或 Linux 桌面启动项。扫描不会启动这些应用。关闭窗口或点击右上角退出按钮都需要确认。Windows 和 Linux 还可按 Ctrl+Q。启用账号密码后，默认只保留本次密码，可选择在系统凭据库记住。Windows 的认证启动会在回环地址临时开放 SOCKS5 端口，由系统核对连接属于此次启动的进程或其子进程，再与上游进行 SOCKS5 认证或 HTTP CONNECT Basic 认证。HTTP 登录在首次隧道请求时完成。需要认证时请保持本工具运行，目标主进程或本工具退出后转发停止。其他平台尚未提供认证启动。浏览器预览不读写本机配置。详见[验证记录](specs/002-per-app-proxy/validation.md)。
+
+## 发布和更新
+
+Windows x64 桌面版在启动时异步检查 [GitHub 最新稳定版](https://github.com/ddki/application-proxy/releases/latest)。点击标题栏的刷新图标可手动检查。发现新版本时图标变为带蓝点的下载按钮。选择「稍后」可继续使用，选择「下载并安装」会重新检查版本，下载并验证 MSI，随后退出并启动 Windows Installer。需要密码的转发会停止，请先保存工作。安装完成后重新打开应用。便携版也会走 MSI 安装，原来的 EXE 不会被替换。旧的、不含更新功能的版本需手动安装一次。
+
+安装包按项目要求不签名。更新程序只接受固定仓库的发布资产，核对 GitHub API 提供的 SHA-256、大小、产品名、UpgradeCode 和版本号。校验失败时不安装，保持当前应用运行。更新依赖 GitHub 仓库权限和 HTTPS，无法独立验证发布者身份。请保护拥有发布权限的账号和版本标签。macOS、Linux 和浏览器预览不执行更新。
+
+### 维护者发布
+
+在 [Windows release 工作流](https://github.com/ddki/application-proxy/actions/workflows/release.yml) 中选择 Run workflow 并填写测试标签可以只构建和验包，结果保存在该次运行的 windows-x64 产物内。正式发布时，在目标提交上创建并推送更高的稳定版本标签。例如首次发布 0.2.0 可使用以下命令。
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+推送 `vX.Y.Z` 标签后，工作流在构建副本中同步 Cargo、锁文件工作区版本和 package.json。使用官方源及项目固定的工具版本，执行静态检查、测试、未签名构建和 MSI 校验。成功后由独立发布任务使用仓库的 GITHUB_TOKEN 发布 EXE、MSI 和 MSI 摘要，不需要额外的个人令牌。只有发布任务申请 contents: write。普通分支推送不发布，重复标签不会覆盖已有 Release。请勿修改已发布的资产名。
 
 ## 支持范围和恢复
 
@@ -65,6 +82,7 @@ mise run dev
 | `mise run test-windows-desktop` | 在 Windows 上用独立配置构建并运行 WebView2 测试窗口，验证真实扫描多选、保存、关窗取消、确认退出和重启读回。需要 PowerShell 7.3 以上及至少两个可扫描的应用。不会启动选中应用 |
 | `mise run bundle` | 在 Windows 下生成未签名的 `target/windows/application-proxy.exe`、`application-proxy.msi` 和安装包 SHA-256 文件。无需证书。当前仅含桌面配置功能 |
 | `mise run verify-package` | 独立核对 Windows 安装包摘要、版本、内嵌程序和两份文件的未签名状态，不重新构建或安装 |
+| `mise run test-windows-update` | 在打包后验证升级版本、资产来源、摘要与 MSI 产品信息，不执行安装 |
 | `mise run test-windows-msi` | 执行 Windows 打包和验包，确认修改过的 MSI 副本会被拒绝 |
 | `mise run probe` | 编译并运行当前系统的只读接入检查，不申请系统接管权限 |
 | `mise run test-windows-owners` | 对照 Windows 回环 TCP、UDP 的进程归属、父子关系及 WFP 程序标识 |

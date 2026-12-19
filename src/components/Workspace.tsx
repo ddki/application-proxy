@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { AppWindow, Check, CircleAlert, Globe, Info, KeyRound, Plus, RefreshCw, Search, Server, LayoutGrid, X } from "lucide-react"
 import { Launchpad } from "@/components/Launchpad"
 import { ApplicationPicker } from "@/components/ApplicationList"
@@ -58,7 +58,7 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
   )
   const passwordRef = useRef<HTMLInputElement>(null)
   const [failure, setFailure] = useState("")
-  const [tab, setTab] = useState<"rules" | "proxies" | "shortcuts">("rules")
+  const [tab, setTab] = useState<"rules" | "proxies" | "shortcuts">("shortcuts")
   const [editor, setEditor] = useState<Editor & { revision: number }>()
   const [pending, setPending] = useState<{ edit: Edit; prompt: Confirmation; revision: number }>()
   const [error, setError] = useState("")
@@ -82,7 +82,13 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
   useEffect(() => {
     if (windows && ready && !preview) void scanApplications()
   }, [windows, ready, preview])
-  const [notice, setNotice] = useState("")
+  const [notice, showNotice] = useState<{ text: string }>()
+  const setNotice = useCallback((text: string) => showNotice(text ? { text } : undefined), [])
+  useEffect(() => {
+    if (!notice) return
+    const timeout = setTimeout(() => showNotice(undefined), notice.text.length > 25 ? 6500 : 3000)
+    return () => clearTimeout(timeout)
+  }, [notice])
 
   const locked = !!config?.protectionLost?.cleanupPending
   useEffect(() => {
@@ -91,7 +97,7 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
     setPending(undefined)
     setNotice("")
     setError("")
-  }, [locked])
+  }, [locked, setNotice])
 
   useEffect(() => {
     if (preview) return
@@ -103,7 +109,7 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
       setConfig(undefined)
       setError("")
     })
-  }, [preview, reload])
+  }, [preview, reload, setNotice])
 
   async function chooseFiles() {
     if (busy || preview || (editor?.type !== "rule" && editor?.type !== "shortcut") || !config) return
@@ -254,8 +260,9 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
         <p className="flex-1">旧密码尚未从本机凭据库清除，已停止使用。请解锁凭据库后重试。</p>
         <Button variant="outline" disabled={busy || locked} onClick={() => retryRelease(true)}>重试清除</Button>
       </div>}
-      {notice && <p role="status" className="flex items-center justify-between gap-2 rounded-lg bg-accent px-3 py-1 text-sm">{notice}
-        <Button variant="ghost" size="icon-sm" aria-label="关闭提示" onClick={() => setNotice("")}><X /></Button>
+      {notice && <p role="status" aria-live="polite" className="fixed bottom-10 left-1/2 z-40 flex w-max max-w-[calc(100vw-3rem)] -translate-x-1/2 items-center gap-3 rounded-xl bg-foreground py-2 pr-2 pl-4 text-sm text-background shadow-lg">
+        {notice.text}
+        <Button variant="ghost" className="shrink-0" size="icon-sm" aria-label="关闭提示" onClick={() => setNotice("")}><X /></Button>
       </p>}
       <Tabs value={tab} onValueChange={key => {
         if (key !== "rules" && key !== "proxies" && key !== "shortcuts") return
@@ -265,9 +272,9 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
       }} className="min-h-36 flex-1 gap-0 overflow-hidden rounded-xl border bg-card shadow-xs">
         <div className="workspace-toolbar">
           <TabsList aria-label="配置分类" variant="line">
-            {(["rules", "proxies", "shortcuts"] as const).map(key => {
+            {(["shortcuts", "rules", "proxies"] as const).map(key => {
               const Icon = key === "rules" ? AppWindow : key === "proxies" ? Server : LayoutGrid
-              return <TabsTrigger key={key} value={key}>
+              return <TabsTrigger key={key} value={key} aria-label={key === "rules" ? "应用规则" : key === "proxies" ? "代理服务器" : "快速启动"}>
                 <Icon />{key === "rules" ? "应用规则" : key === "proxies" ? "代理服务器" : "快速启动"}
                 <span className="tab-count">{config[key]?.length ?? 0}</span>
               </TabsTrigger>

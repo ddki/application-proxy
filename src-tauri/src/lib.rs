@@ -14,31 +14,17 @@ mod storage;
 #[cfg(test)]
 mod tests;
 mod transfers;
+mod updates;
 pub mod vault;
 
 pub fn run() {
     tauri::Builder::default()
         .manage(session::Desktop::default())
-        .setup(|_app| {
-            // macOS already provides the standard Quit item via ExitRequested.
-            #[cfg(not(target_os = "macos"))]
-            {
-                let app = _app;
-                use tauri::menu::{Menu, MenuItem, Submenu};
-                let quit = MenuItem::with_id(app, "app-quit", "退出", true, Some("Ctrl+Q"))?;
-                let menu = Submenu::with_items(app, "应用", true, &[&quit])?;
-                app.set_menu(Menu::with_items(app, &[&menu])?)?;
-                app.on_menu_event(|app, event| {
-                    if event.id() == "app-quit" {
-                        commands::prompt_exit(app);
-                    }
-                });
-            }
-            Ok(())
-        })
         .on_window_event(commands::window_event)
         .invoke_handler(tauri::generate_handler![
             commands::runtime_info,
+            commands::check_update,
+            commands::install_update,
             commands::request_exit,
             commands::proxy_snapshot,
             commands::pick_application,

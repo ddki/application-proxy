@@ -24,7 +24,8 @@ test("browser preview is labelled and cannot persist changes", async () => {
   await assert.rejects(saveEdit({ command: "delete_rule", request: { id: "r" } }, 1), /preview/)
   const html = renderToStaticMarkup(createElement(Workspace, { preview: true }))
   assert.match(html, /浏览器预览/)
-  assert.match(html, /添加代理/)
+  assert.match(html, /快速启动/)
+  assert.match(html, /添加应用/)
 })
 
 test("proxy and rule forms present limits and direct-connection warning", () => {

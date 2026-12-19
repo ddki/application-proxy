@@ -127,3 +127,7 @@ run = "pnpm run tauri build --no-bundle"
 [tasks.test-windows-nightly]
 description = "Verify isolated Nightly HTTP and SOCKS5 launches on loopback"
 run = "cargo test --locked -p application-proxy nightly_private_browser_uses_loopback_proxy -- --ignored --nocapture"
+
+[tasks.test-windows-update]
+description = "Check release selection and the local MSI without installing anything"
+run = "pwsh -NoProfile -NonInteractive -File tests/fixtures/windows_update.ps1"
