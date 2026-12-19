@@ -51,6 +51,8 @@ pub enum Problem {
     LaunchFailed,
     ProxyUnavailable,
     LoginUnsupported,
+    #[cfg(windows)]
+    StoreProxyUnsupported,
     BrowserBusy,
     MissingShortcut,
     ScanFailed,

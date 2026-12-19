@@ -1,8 +1,9 @@
+import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { useEffect, useRef, useState, type RefObject } from "react"
-import { AppWindow, FolderOpen, FolderPlus, RefreshCw, Search, Settings2, X } from "lucide-react"
+import { AppWindow, FolderOpen, FolderPlus, RefreshCw, Search, ShoppingBag, Settings2, X } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import {
@@ -25,23 +26,28 @@ interface ListProps {
   onChange: (items: Selection[]) => void
 }
 
-export function ApplicationList({ items, selected, rules, proxies = [], disabled, onChange, focusOnEmpty }: ListProps & {
+function systemOnly(item: Selection, proxies?: ProxyConfig[]) {
+  return proxies !== undefined && item.store === "system"
+}
+
+export function ApplicationList({ items, selected, rules, proxies, disabled, onChange, focusOnEmpty }: ListProps & {
   items: Selection[]
   focusOnEmpty?: RefObject<HTMLButtonElement | null>
 }) {
   const { catalog } = useApplicationCatalog()
   const checked = new Set(selected.map(s => s.app.appKey))
   const existing = new Map(rules.map(r => [r.app.appKey, r]))
-  const byId = new Map(proxies.map(p => [p.id, p]))
+  const byId = new Map(proxies?.map(p => [p.id, p]))
   return (
     <ul className="max-h-[clamp(6.25rem,calc(100dvh-20rem),17rem)] overflow-y-auto overscroll-contain p-1 md:max-h-[min(36dvh,20rem)]" aria-label="本机应用列表">
       {items.map(item => {
         const { app, label } = item
+        const unavailable = systemOnly(item, proxies)
         const rule = existing.get(app.appKey)
         const proxy = rule && "proxyId" in rule && byId.get(rule.proxyId)
         return <li key={app.appKey} className="relative">
           <Label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted/70 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring has-checked:bg-primary/8 has-checked:text-primary has-disabled:cursor-default has-disabled:opacity-60">
-            <Checkbox aria-label={label ?? app.displayName} disabled={disabled || !!rule}
+            <Checkbox aria-label={label ?? app.displayName} disabled={disabled || !!rule || unavailable}
               checked={checked.has(app.appKey)} onCheckedChange={next => {
                 // In the selected-only view the focused row is about to disappear.
                 if (!next && focusOnEmpty) {
@@ -55,8 +61,11 @@ export function ApplicationList({ items, selected, rules, proxies = [], disabled
               }} />
             <span className="grid size-7 shrink-0 place-items-center"><ProgramIcon icon={catalog?.icons[app.appKey]} /></span>
             <span className="min-w-0 flex-1" title={app.location}>
-              <span className="block truncate text-sm font-medium">{label ?? app.displayName}</span>
-              <span className={`mt-0.5 block text-xs leading-4 text-muted-foreground ${focusOnEmpty ? "break-all" : "truncate"}`}>{app.location}</span>
+              <span className="flex items-center gap-1.5">
+                <span className="truncate text-sm font-medium">{label ?? app.displayName}</span>
+                {item.store && <Badge variant="secondary" className="text-[10px]">商店</Badge>}
+              </span>
+              <span className={`mt-0.5 block text-xs leading-4 text-muted-foreground ${focusOnEmpty ? "break-all" : "truncate"}`}>{unavailable ? "仅快速启动 · 系统激活无法传入代理" : item.store ? app.location.split("\\").at(-1) : app.location}</span>
             </span>
             {rule && <span className="text-xs">{"proxyId" in rule ? "已有规则" : "已添加"}</span>}
           </Label>
@@ -80,6 +89,7 @@ export function ApplicationPicker({ selected, rules, proxies, onChange, onPick, 
   const { catalog, error, loading } = useApplicationCatalog()
   const [query, setQuery] = useState("")
   const [onlySelected, setOnlySelected] = useState(false)
+  const [storeOnly, setStoreOnly] = useState(false)
   const [settings, setSettings] = useState(false)
   const selectionToggle = useRef<HTMLButtonElement>(null)
 
@@ -88,13 +98,18 @@ export function ApplicationPicker({ selected, rules, proxies, onChange, onPick, 
   }, [preview])
 
   const choices = onlySelected ? selected : mergeApplications(catalog?.items ?? [], selected)
-  const visible = filterApplications(choices, query)
+  const stores = choices.filter(s => s.store)
+  const filterStore = storeOnly && stores.length > 0 && !onlySelected
+  const visible = filterApplications(filterStore ? stores : choices, query)
   const used = new Set(rules.map(r => r.app.appKey))
-  const available = visible.filter(s => !used.has(s.app.appKey))
+  const available = visible.filter(s => !used.has(s.app.appKey) && !systemOnly(s, proxies))
   return (
     <div className="grid min-w-0 content-start gap-1.5 md:gap-2">
       <div className="flex flex-wrap items-center gap-1">
         <span className="mr-auto text-sm font-medium">选择应用</span>
+        {!onlySelected && stores.length > 0 && <Button type="button" size="sm" variant={filterStore ? "secondary" : "ghost"}
+          aria-pressed={filterStore} aria-label="仅显示商店应用" disabled={disabled}
+          onClick={() => setStoreOnly(!filterStore)}><ShoppingBag />商店 {stores.length}</Button>}
         {catalog?.folders && <Button type="button" size="sm" variant="ghost" disabled={disabled}
           aria-expanded={settings} onClick={() => setSettings(!settings)}><Settings2 />扫描目录</Button>}
         <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={onPick}>
@@ -103,7 +118,7 @@ export function ApplicationPicker({ selected, rules, proxies, onChange, onPick, 
       </div>
       {settings && catalog?.folders && <div className="grid min-w-0 gap-2 rounded-xl border bg-muted/40 p-3 text-xs">
         <div className="flex items-center justify-between gap-2">
-          <strong className="font-medium">开始菜单和已注册应用</strong>
+          <strong className="font-medium">开始菜单、商店和已注册应用</strong>
           <Button type="button" size="sm" variant="outline" disabled={disabled || loading || catalog.folders.length >= 8}
             onClick={() => void scanApplications({ kind: "addFolder" })}><FolderPlus />添加目录</Button>
         </div>
@@ -140,7 +155,7 @@ export function ApplicationPicker({ selected, rules, proxies, onChange, onPick, 
       </div>
       <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
         <Button variant="link" size="xs" ref={selectionToggle} type="button" className="rounded px-1 py-1 text-primary hover:underline"
-          aria-pressed={onlySelected} onClick={() => { setOnlySelected(!onlySelected); setQuery("") }}>
+          aria-pressed={onlySelected} onClick={() => { setOnlySelected(!onlySelected); setStoreOnly(false); setQuery("") }}>
           {onlySelected ? "显示全部" : `已选 ${selected.length} 个应用`}
         </Button>
         <div className="flex items-center gap-3">

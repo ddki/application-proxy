@@ -13,7 +13,7 @@ export interface ProxyConfig {
 }
 
 interface Application { displayName: string; location: string; appKey: string }
-export interface Selection { selectionId: string; label?: string; app: Application }
+export interface Selection { selectionId: string; label?: string; app: Application; store?: "desktop" | "system" }
 export interface Rule {
   id: string
   app: Application
@@ -115,6 +115,7 @@ export function address(proxy: ProxyConfig) {
 const messages: Record<string, string> = {
   launchFailed: "启动失败，请检查程序位置和运行权限。",
   browserBusy: "独立浏览器窗口已打开，请先退出该实例。",
+  storeProxyUnsupported: "此商店应用需由 Windows 激活，无法传入代理。可将它添加到快速启动。",
   loginUnsupported: "启动方式暂不支持自动传递代理密码。为避免泄露密码，未启动应用。",
   proxyUnavailable: "代理检查失败，已取消启动。请检查服务、类型、端口及登录信息。",
   missingShortcut: "该应用已移除，请重新选择。",
@@ -306,8 +307,8 @@ export function mergeApplications(first: Selection[], more: Selection[]) {
 
 export function filterApplications(items: Selection[], search: string) {
   const query = search.trim().toLowerCase()
-  return query ? items.filter(({ label, app }) =>
-    [label, app.displayName, app.location].some(s => s?.toLowerCase().includes(query))) : items
+  return query ? items.filter(({ label, app, store }) =>
+    [label, app.displayName, app.location, store && "微软商店 Microsoft Store"].some(s => s?.toLowerCase().includes(query))) : items
 }
 
 interface ExitPrompt { token: string; affected: string[] }

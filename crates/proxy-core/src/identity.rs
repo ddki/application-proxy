@@ -34,7 +34,35 @@ impl Application {
         })
     }
 
+    #[cfg(windows)]
+    pub fn store_id(&self) -> Option<&str> {
+        self.location.strip_prefix(r"shell:AppsFolder\")
+    }
+
     pub fn validate(&self) -> Result<(), Error> {
+        #[cfg(windows)]
+        if let Some(id) = self.store_id() {
+            let (family, entry) = id.split_once('!').ok_or(Error::InvalidApp)?;
+            let (name, publisher) = family.rsplit_once('_').ok_or(Error::InvalidApp)?;
+            let valid = |part: &str| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+            };
+            if self.app_key != self.location
+                || self.display_name.trim().is_empty()
+                || self.display_name.chars().any(char::is_control)
+                || id.len() > 130
+                || !valid(name)
+                || !valid(entry)
+                || publisher.len() != 13
+                || !publisher.bytes().all(|b| b.is_ascii_alphanumeric())
+            {
+                return Err(Error::InvalidApp);
+            }
+            return Ok(());
+        }
         if Self::from_path(Path::new(&self.location))? != *self {
             return Err(Error::InvalidApp);
         }

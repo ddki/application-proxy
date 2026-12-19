@@ -55,7 +55,56 @@ function Add-LocalApplication($caption, $path) {
     $known[$path] = $true
     ,@([string]$caption, $path, (Get-ProgramIcon $path))
 }
+function Get-StoreIcon($item) {
+    if (!$icons) { return }
+    $source = $bitmap = $bytes = $null
+    try {
+        $root = $item.ExtendedProperty('System.AppUserModel.PackageInstallPath')
+        $logo = $item.ExtendedProperty('System.Tile.SmallLogoPath')
+        if (!$root -or !$logo -or $root -notmatch '^[A-Za-z]:\\' -or $fixed -notcontains $root.Substring(0,3)) { return }
+        $path = [IO.Path]::GetFullPath([IO.Path]::Combine($root, $logo))
+        if (!$path.StartsWith($root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return }
+        $stem = [IO.Path]::GetFileNameWithoutExtension($path)
+        $dir = [IO.Path]::GetDirectoryName($path)
+        $assets = [IO.Directory]::GetFiles($dir, "$stem*.png")
+        $file = $assets | Where-Object {
+            [IO.Path]::GetFileName($_).StartsWith($stem + '.', [StringComparison]::OrdinalIgnoreCase)
+        } | Sort-Object {
+            switch -Regex ([IO.Path]::GetFileName($_)) {
+                'targetsize-(48|44)_altform-unplated' { 0; break }
+                'targetsize-(48|44)\D' { 1; break }
+                'scale-100\.' { 2; break }
+                'targetsize-(64|32)\D' { 3; break }
+                default { 4 }
+            }
+        } | Select-Object -First 1
+        if (!$file -or [IO.FileInfo]::new($file).Length -gt 2097152) { return }
+        $source = [Drawing.Image]::FromFile($file)
+        $bitmap = [Drawing.Bitmap]::new($source, 44, 44)
+        $bytes = [IO.MemoryStream]::new()
+        $bitmap.Save($bytes, [Drawing.Imaging.ImageFormat]::Png)
+        if ($bytes.Length -le 8192) { [Convert]::ToBase64String($bytes.ToArray()) }
+    } catch {
+        # Windows can register resource-qualified logos without a readable PNG.
+    } finally {
+        if ($bytes) { $bytes.Dispose() }
+        if ($bitmap) { $bitmap.Dispose() }
+        if ($source) { $source.Dispose() }
+    }
+}
 $items = @(
+    try {
+        $apps = (New-Object -ComObject Shell.Application).Namespace('shell:AppsFolder')
+        foreach ($item in $apps.Items()) {
+            try {
+                $id = [string]$item.Path
+                if ($id -notmatch '^[a-z0-9.-]+_[a-z0-9]{13}![a-z0-9.-]+$' -or $known.ContainsKey($id)) { continue }
+                if ($known.Count -ge 1000) { $script:limited = $true; break }
+                $known[$id] = $true
+                ,@([string]$item.Name, "shell:AppsFolder\$id", (Get-StoreIcon $item))
+            } catch { $script:limited = $true }
+        }
+    } catch { $script:limited = $true }
     $shell = New-Object -ComObject WScript.Shell -ErrorAction SilentlyContinue
     if ($shell) {
         foreach ($folder in 'Programs','CommonPrograms') {

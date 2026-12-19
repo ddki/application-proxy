@@ -60,14 +60,25 @@ fn materialize(mut index: Index, folders: Vec<Folder>, cached: bool) -> Catalog 
         .entries
         .sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
     for (label, path, icon) in index.entries {
-        if !local(&path) {
-            continue;
-        }
-        let Ok(mut item) = Selection::new(&path) else {
-            continue;
+        let mut item = if local(&path) {
+            let Ok(item) = Selection::new(&path) else {
+                continue;
+            };
+            if !local(Path::new(&item.app.location)) {
+                continue;
+            }
+            item
+        } else {
+            let Some(location) = path.to_str() else {
+                continue;
+            };
+            let Ok(item) = crate::selection::store::select(location, &label) else {
+                continue;
+            };
+            item
         };
         let key = &item.app.app_key;
-        if !local(Path::new(&item.app.location)) || !seen.insert(key.clone()) {
+        if !seen.insert(key.clone()) {
             continue;
         }
         if !label.trim().is_empty() && !label.chars().any(char::is_control) {
@@ -177,7 +188,7 @@ fn load_catalog(
 ) -> Result<Catalog, Problem> {
     let _lock = SCANNER.try_lock().map_err(|_| Problem::ScanFailed)?;
     let prefs = config.join("scan-folders.json");
-    let file = cache.join("applications-v1.json");
+    let file = cache.join("applications-v2.json");
     let mut folders: Vec<Folder> = match fs::read(&prefs) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| Problem::StorageFailed)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
@@ -292,7 +303,7 @@ mod tests {
         fs::write(&target, b"non-executable fixture").unwrap();
         fs::write(&ignored, b"non-executable fixture").unwrap();
         let prefs = dir.0.join("scan-folders.json");
-        let cache = dir.0.join("applications-v1.json");
+        let cache = dir.0.join("applications-v2.json");
         let config = dir.0.join("config.json");
         fs::write(&config, b"untouched").unwrap();
 
@@ -328,6 +339,23 @@ mod tests {
             warm.items.len(),
             warm.icons.len()
         );
+        let packaged: Vec<_> = warm.items.iter().filter(|s| s.store.is_some()).collect();
+        let desktop = packaged
+            .iter()
+            .filter(|s| s.store == Some(crate::selection::store::Kind::Desktop))
+            .count();
+        let icons = packaged
+            .iter()
+            .filter(|s| warm.icons.contains_key(&s.app.app_key))
+            .count();
+        println!(
+            "Registered Windows apps: {} desktop={desktop} icons={icons}",
+            packaged.len()
+        );
+        for entry in packaged {
+            assert!(entry.app.store_id().is_some());
+            entry.recheck().unwrap();
+        }
         let cancel =
             load_catalog(&dir.0, &dir.0, Some(ScanChange::AddFolder {}), || Ok(None)).unwrap();
         assert!(cancel.cached && contains(&cancel));

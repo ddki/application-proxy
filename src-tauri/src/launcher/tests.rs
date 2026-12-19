@@ -417,3 +417,125 @@ user_pref("network.connectivity-service.enabled", false);"#
         }
     }
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "uses installed Calculator, launches only with APP_PROXY_TEST_CALCULATOR=1"]
+fn windows_store_shortcut() {
+    use crate::{selection::store, session::Change};
+    let tmp = Temp::new("store-launch");
+    let mut session = Session::open(&tmp.0).unwrap();
+    let key = r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+    let item = store::select(key, "计算器").unwrap();
+    assert_eq!(item.store, Some(store::Kind::System));
+    let token = session.remember(vec![item]).remove(0).selection_id;
+    session
+        .update_shortcuts(
+            0,
+            ShortcutEdit::Add {
+                selection_ids: vec![token.clone()],
+            },
+        )
+        .unwrap();
+    let config = session
+        .apply(
+            1,
+            Change::Proxy {
+                id: None,
+                name: "local".into(),
+                kind: Kind::Http,
+                host: "127.0.0.1".into(),
+                port: 7890,
+                auth: Auth::None,
+            },
+            None,
+        )
+        .unwrap();
+    let edit = Change::Rule {
+        id: None,
+        selection_ids: vec![token],
+        proxy_id: config.proxies[0].id.clone(),
+        on_failure: proxy_core::model::Policy::Restore,
+    };
+    assert!(matches!(
+        session.apply(2, edit, None),
+        Err(Problem::StoreProxyUnsupported)
+    ));
+    drop(session);
+    let session = Session::open(&tmp.0).unwrap();
+    let plan = session.launch_plan(2, key).unwrap();
+    assert!(plan.proxy.is_none());
+    if std::env::var("APP_PROXY_TEST_CALCULATOR").as_deref() == Ok("1") {
+        assert_eq!(plan.start(&tmp.0).unwrap(), LaunchMode::Direct);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "prepares a proxy command for a registered desktop package without launching it"]
+fn windows_store_desktop_plan() {
+    use crate::{selection::store, session::Change};
+    let tmp = Temp::new("store-desktop");
+    let entry = crate::applications::list(&tmp.0, &tmp.0, None)
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|s| s.store == Some(store::Kind::Desktop))
+        .expect("requires a desktop package");
+    let key = entry.app.app_key.clone();
+    let executable = Selection::program(&entry.app).unwrap();
+    let mut session = Session::open(&tmp.0).unwrap();
+    let token = session.remember(vec![entry]).remove(0).selection_id;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let config = session
+        .apply(
+            0,
+            Change::Proxy {
+                id: None,
+                name: "local".into(),
+                kind: Kind::Http,
+                host: "127.0.0.1".into(),
+                port: addr.port(),
+                auth: Auth::None,
+            },
+            None,
+        )
+        .unwrap();
+    let saved = session
+        .apply(
+            1,
+            Change::Rule {
+                id: None,
+                selection_ids: vec![token],
+                proxy_id: config.proxies[0].id.clone(),
+                on_failure: proxy_core::model::Policy::Block,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(saved.rules[0].app.app_key, key);
+    drop(session);
+    let session = Session::open(&tmp.0).unwrap();
+    let command = session
+        .launch_plan(2, &key)
+        .unwrap()
+        .prepare(&tmp.0)
+        .unwrap()
+        .command;
+    assert_eq!(
+        command.get_program(),
+        std::ffi::OsStr::new(&executable.location)
+    );
+    assert!(
+        command
+            .get_envs()
+            .any(|(k, v)| k.eq_ignore_ascii_case("HTTP_PROXY")
+                && v == Some(std::ffi::OsStr::new(&format!("http://{addr}"))))
+    );
+    drop(listener);
+    assert!(matches!(
+        session.launch_plan(2, &key).unwrap().prepare(&tmp.0),
+        Err(Problem::ProxyUnavailable)
+    ));
+}

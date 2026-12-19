@@ -245,6 +245,8 @@ fn local_scan() {
         let labels: Vec<_> = apps.iter().map(|s| s.label.as_deref()).collect();
         assert_eq!(labels, [Some("Alpha"), Some("Beta")]);
     }
+    #[cfg(windows)]
+    let apps: Vec<_> = apps.into_iter().filter(|s| s.store.is_none()).collect();
     if apps.len() >= 2 {
         use crate::session::{Change, Session};
         use proxy_core::model::{Auth, Kind, Policy};

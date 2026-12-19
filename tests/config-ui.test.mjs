@@ -195,3 +195,21 @@ test("password fields require platform capability and never echo stored values",
   await assert.rejects(retryCredentials(), /preview/)
   assert.equal(problem({ code: "vaultUnavailable", message:"private-data" }).includes("private-data"),false)
 })
+
+test("Store applications are searchable, but system activation is only selectable in quick launch", async () => {
+  const { ApplicationList } = await vite.ssrLoadModule("/src/components/ApplicationList.tsx")
+  const { filterApplications } = await vite.ssrLoadModule("/src/lib/proxy.ts")
+  const items = ["desktop", "system"].map((store, i) => ({
+    store, selectionId: store, app: { appKey: store, displayName: ["编辑器", "计算器"][i], location: "shell:AppsFolder\\Example_" + store + "!App" },
+  }))
+  assert.equal(filterApplications(items, "商店").length, 2)
+  assert.deepEqual(filterApplications(items, "system!App"), [items[1]])
+  assert.deepEqual(filterApplications(items, "计算"), [items[1]])
+  const render = proxies => renderToStaticMarkup(createElement(ApplicationList, {
+    items, selected: [], rules: [], disabled: false, proxies,
+  }))
+  assert.doesNotMatch(render(undefined), /仅快速启动|aria-disabled="true"/)
+  const rules = render([])
+  assert.match(rules, /仅快速启动/)
+  assert.equal((rules.match(/aria-disabled="true"/g) ?? []).length, 1)
+})

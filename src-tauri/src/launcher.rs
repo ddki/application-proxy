@@ -89,6 +89,12 @@ impl Plan {
     }
 
     pub fn start(self, data: &Path) -> Result<LaunchMode, Problem> {
+        #[cfg(windows)]
+        if self.proxy.is_none() && self.app.store_id().is_some() {
+            let info = crate::selection::store::registered(&self.app)?;
+            crate::selection::store::activate(&info)?;
+            return Ok(LaunchMode::Direct);
+        }
         let Prepared {
             mut command,
             mode,
@@ -109,8 +115,8 @@ impl Plan {
     }
 
     fn prepare(self, data: &Path) -> Result<Prepared, Problem> {
-        Selection::verify(&self.app).map_err(|_| Problem::MissingApp)?;
-        let path = Path::new(&self.app.location);
+        let program_app = Selection::program(&self.app)?;
+        let path = Path::new(&program_app.location);
         if std::env::current_exe()
             .and_then(dunce::canonicalize)
             .is_ok_and(|exe| exe == path)
@@ -138,7 +144,7 @@ impl Plan {
                 Err(Problem::ProxyUnavailable)
             };
         }
-        let name = self.app.display_name.to_ascii_lowercase();
+        let name = program_app.display_name.to_ascii_lowercase();
         let private = name == "private_browsing.exe";
         let firefox = private || matches!(name.as_str(), "firefox" | "firefox.exe" | "firefox-bin");
         let chromium = matches!(

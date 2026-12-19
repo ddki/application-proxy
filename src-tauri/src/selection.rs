@@ -6,6 +6,9 @@ use std::{
     process::Command,
 };
 
+#[cfg(windows)]
+pub(crate) mod store;
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Selection {
@@ -13,6 +16,9 @@ pub struct Selection {
     pub app: Application,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[cfg(windows)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store: Option<store::Kind>,
 }
 
 impl Selection {
@@ -21,11 +27,25 @@ impl Selection {
     }
 
     pub fn verify(expected: &Application) -> Result<Application, Problem> {
+        #[cfg(windows)]
+        if expected.store_id().is_some() {
+            store::registered(expected)?;
+            return Ok(expected.clone());
+        }
         let current = Self::new(Path::new(&expected.location))?;
         if &current.app != expected {
             return Err(Problem::InvalidSelection);
         }
         Ok(current.app)
+    }
+
+    pub fn program(expected: &Application) -> Result<Application, Problem> {
+        #[cfg(windows)]
+        if expected.store_id().is_some() {
+            return store::desktop(&store::registered(expected)?)
+                .ok_or(Problem::StoreProxyUnsupported);
+        }
+        Self::verify(expected).map_err(|_| Problem::MissingApp)
     }
 
     pub fn new(path: &Path) -> Result<Self, Problem> {
@@ -62,6 +82,8 @@ impl Selection {
             selection_id: uuid::Uuid::new_v4().to_string(),
             app: Application::from_path(&path)?,
             label: None,
+            #[cfg(windows)]
+            store: None,
         })
     }
 }

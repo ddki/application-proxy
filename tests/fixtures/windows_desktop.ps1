@@ -13,14 +13,18 @@ $descendants = [Windows.Automation.TreeScope]::Descendants
 function Wait-ForUi($description, [scriptblock]$read) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
-        if ($app.HasExited) { throw "App exited while waiting for $description" }
+        if ($app.HasExited) { throw "App exited ($($app.ExitCode)) while waiting for $description" }
         try {
             $found = & $read
             if ($found) { return $found }
         } catch [Windows.Automation.ElementNotAvailableException] {}
         Start-Sleep -Milliseconds 120
     } while ($timer.Elapsed.TotalSeconds -lt 20)
-    throw "Timed out waiting for $description"
+    if (!$window) { throw "Timed out waiting for $description" }
+    $controls = $window.FindAll($descendants, $all)
+    $buttons = $controls | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^(添加应用|扫描目录|选择文件|仅显示商店应用|取消|重新扫描|重试|关闭)$' }
+    $labels = ($buttons | ForEach-Object { $_.Current.Name }) -join ','
+    throw "Timed out waiting for $description (controls $labels, checkboxes $(@(Get-AppChecks).Count))"
 }
 
 function Find-Widget($name, $kind = 'Button') {
@@ -58,7 +62,8 @@ function Get-AppChecks {
 }
 
 function Test-Window([bool]$restart) {
-    $app = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
+    $stderr = Join-Path $stage 'desktop-stderr.log'
+    $app = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru -RedirectStandardError $stderr
     try {
         $mine = [Windows.Automation.PropertyCondition]::new(
             [Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$app.Id)
@@ -69,6 +74,26 @@ function Test-Window([bool]$restart) {
         $launchTab = Find-Widget '快速启动' 'TabItem'
         if (!$launchTab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) {
             throw 'Expected launchpad on startup'
+        }
+        if (!$restart) {
+            $catalogFile = Join-Path $cacheDir 'applications-v2.json'
+            $null = Wait-ForUi 'catalog created' { Test-Path -LiteralPath $catalogFile }
+            $catalog = (Get-Content -LiteralPath $catalogFile -Encoding utf8 -Raw | ConvertFrom-Json).index.entries
+            $stores = @($catalog | Where-Object { $_[1] -like 'shell:AppsFolder*' })
+            Invoke-Widget '添加应用'
+            $null = Find-Widget '选择文件'
+            $null = Wait-ForUi 'application list' { @(Get-AppChecks).Count -gt 0 }
+            if ($stores.Count) {
+                Invoke-Widget '仅显示商店应用'
+                $storeChecks = Wait-ForUi 'registered package entries' {
+                    $checks = @(Get-AppChecks)
+                    if ($checks.Count -eq $stores.Count) { $checks }
+                }
+                @($storeChecks)[0].GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+                $null = Find-Widget '已选 1 个应用'
+                Write-Output "Windows WebView2: Store filter and selection OK ($($stores.Count) entries)"
+            }
+            Invoke-Widget '取消'
         }
         $null = Wait-ForUi 'switch to rules' {
             $rulesTab = Find-Widget '应用规则' 'TabItem'
@@ -118,14 +143,15 @@ function Test-Window([bool]$restart) {
         if ($saved.shortcuts.Count -ne 1 -or $saved.rules.Count -ne 2 -or $saved.proxies.Count -ne 1 -or
             $saved.rules[0].app.appKey -eq $saved.rules[1].app.appKey -or
             ($saved.rules | Where-Object { $_.proxyId -ne $saved.proxies[0].id })) { throw 'Invalid saved rules' }
-        $cacheFile = Join-Path $cacheDir 'applications-v1.json'
+        $cacheFile = Join-Path $cacheDir 'applications-v2.json'
         $stamp = (Get-Item -LiteralPath $cacheFile).LastWriteTimeUtc
         if ($restart -and $stamp -ne $initialStamp) { throw 'Startup rewrote a valid cache' }
         Invoke-Widget '添加规则'
         $null = Find-Widget '扫描目录'
         $null = Wait-ForUi 'existing applications disabled' {
             $widgets = $window.FindAll($descendants, $all)
-            @($widgets | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::CheckBox -and !$_.Current.IsEnabled }).Count -eq 2
+            $disabled = @($widgets | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::CheckBox -and !$_.Current.IsEnabled })
+            $disabled.Count -ge 2 -and @($widgets | Where-Object { $_.Current.Name -eq '已有规则' }).Count -eq 2
         }
         if ((Get-Item -LiteralPath $cacheFile).LastWriteTimeUtc -ne $stamp) { throw 'Reopening triggered a rescan' }
         Invoke-Widget '取消'
@@ -153,6 +179,7 @@ function Test-Window([bool]$restart) {
         if (!$app.WaitForExit(20000) -or $app.ExitCode -ne 0) { throw 'Unclean exit' }
     } finally {
         if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+        if ($app.ExitCode -ne 0) { Get-Content -LiteralPath $stderr -Tail 8 }
         $app.Dispose()
     }
 }
@@ -191,7 +218,7 @@ path = "src/main.rs"
     $exe = ($build | ConvertFrom-Json | Where-Object { $_.executable -and $_.target.name -eq 'windows-desktop-test' }).executable
     if (!$exe -or !(Test-Path -LiteralPath $exe)) { throw 'Test binary missing' }
     Test-Window $false
-    $initialStamp = (Get-Item -LiteralPath (Join-Path $cacheDir 'applications-v1.json')).LastWriteTimeUtc
+    $initialStamp = (Get-Item -LiteralPath (Join-Path $cacheDir 'applications-v2.json')).LastWriteTimeUtc
     $savedHash = (Get-FileHash -LiteralPath $configFile).Hash
     Write-Output 'Windows WebView2: scan, multi-select, save, cancel close and exit OK'
     Test-Window $true

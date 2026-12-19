@@ -611,7 +611,7 @@ impl Session {
             .iter()
             .find(|r| r.id == id)
             .ok_or(Error::MissingRule)?;
-        Selection::verify(&rule.app).map_err(|_| Problem::MissingApp)?;
+        Selection::program(&rule.app)?;
         self.config()
             .proxies
             .iter()
@@ -1097,9 +1097,19 @@ impl Session {
                             .values()
                             .find(|s| &s.selection_id == token)
                             .ok_or(Problem::InvalidSelection)?;
-                        let app = selected.recheck().map_err(|_| Problem::MissingSelection {
-                            selection_id: token.clone(),
-                        })?;
+                        match Selection::program(&selected.app) {
+                            Ok(_) => {}
+                            #[cfg(windows)]
+                            Err(Problem::StoreProxyUnsupported) => {
+                                return Err(Problem::StoreProxyUnsupported);
+                            }
+                            Err(_) => {
+                                return Err(Problem::MissingSelection {
+                                    selection_id: token.clone(),
+                                });
+                            }
+                        }
+                        let app = selected.app.clone();
                         next.put_rule(Rule {
                             id: id
                                 .clone()
