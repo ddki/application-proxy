@@ -5,6 +5,8 @@
   "windows": ["main"],
   "permissions": [
     "allow-runtime-info",
+    "allow-desktop-options",
+    "allow-set-desktop-option",
     "allow-check-update",
     "allow-install-update",
     "allow-request-exit",

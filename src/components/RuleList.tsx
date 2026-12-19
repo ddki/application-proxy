@@ -1,3 +1,5 @@
+import { FieldSet, FieldLegend, FieldError } from "@/components/ui/field"
+import { Label } from "@/components/ui/label"
 import { useEffect, useState } from "react"
 import { Ban, FolderOpen, Pin, Play, Undo2 } from "lucide-react"
 import { ApplicationPicker, ProgramIcon } from "@/components/ApplicationList"
@@ -45,7 +47,7 @@ export function RuleForm({ rule, initialProxyId, selections = [], config, onSubm
           <div className="min-w-0 flex-1 break-all">
             <p className="font-medium">{target?.displayName}</p>
             <p className="mt-1 text-xs text-muted-foreground">{target?.location}</p>
-            {savedId && checkError && <p role="alert" className="mt-2 text-xs text-destructive">{checkError}</p>}
+            {savedId && checkError && <FieldError className="mt-2 text-xs">{checkError}</FieldError>}
           </div>
           <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onPick}>
             <FolderOpen />重新选择
@@ -54,35 +56,35 @@ export function RuleForm({ rule, initialProxyId, selections = [], config, onSubm
       ) : <ApplicationPicker selected={selections} rules={config.rules} proxies={config.proxies} disabled={disabled}
           preview={preview} onChange={onChange} onPick={onPick} />}
       <div className={`grid min-w-0 content-start gap-4 ${rule ? "" : "max-md:order-first max-md:grid-cols-[1.25fr_1fr] max-md:gap-2 md:border-l md:pl-5"}`}>
-        <label className="field">
+        <Label className="grid field leading-5">
           使用代理
           <NativeSelect className="w-full min-w-0" value={proxyId} required onChange={event => setProxyId(event.target.value)}>
             {config.proxies.map(p => (
               <NativeSelectOption key={p.id} value={p.id}>{p.name} · {p.kind.toUpperCase()} · {address(p)}</NativeSelectOption>
             ))}
           </NativeSelect>
-        </label>
-        {!rule && <label className="field md:hidden">
+        </Label>
+        {!rule && <Label className="grid field leading-5 md:hidden">
           启动前检查失败时
           <NativeSelect className="w-full min-w-0" value={onFailure} onChange={event => setPolicy(event.target.value === "block" ? "block" : "restore")}>
             <NativeSelectOption value="block">取消启动</NativeSelectOption>
             <NativeSelectOption value="restore">常规启动（可能直连）</NativeSelectOption>
           </NativeSelect>
-        </label>}
-        <fieldset className={rule ? "grid gap-2" : "hidden gap-2 md:grid"}>
-          <legend className="mb-2 font-medium">启动前检查失败时</legend>
+        </Label>}
+        <FieldSet className={rule ? "grid gap-2" : "hidden gap-2 md:grid"}>
+          <FieldLegend variant="label" className="mb-2 font-medium">启动前检查失败时</FieldLegend>
           <RadioGroup aria-label="启动前检查失败时" value={onFailure} onValueChange={value => setPolicy(value === "block" ? "block" : "restore")}>
-            <label className="choice">
+            <Label className="leading-5 choice">
               <RadioGroupItem value="block" aria-label="取消启动" />
-              <span>取消启动<span className="choice-hint">检查通过后才能启动应用。</span></span>
-            </label>
-            <label className="choice">
+              <span>取消启动<span className="leading-5 choice-hint">检查通过后才能启动应用。</span></span>
+            </Label>
+            <Label className="leading-5 choice">
               <RadioGroupItem value="restore" aria-label="常规启动" />
-              <span>常规启动<span className="choice-hint">恢复原路径可能导致直接联网。</span></span>
-            </label>
+              <span>常规启动<span className="leading-5 choice-hint">恢复原路径可能导致直接联网。</span></span>
+            </Label>
           </RadioGroup>
           <p className="text-xs leading-5 text-muted-foreground">仅检查启动时的代理可用性。启动后由应用处理网络故障。</p>
-        </fieldset>
+        </FieldSet>
       </div>
     </form>
   )

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { AppWindow, Check, CircleAlert, Globe, Info, KeyRound, Plus, RefreshCw, Search, Server, LayoutGrid, X } from "lucide-react"
 import { Launchpad } from "@/components/Launchpad"
 import { ApplicationPicker } from "@/components/ApplicationList"
@@ -6,7 +6,16 @@ import { RowActions } from "@/components/RowActions"
 import { Badge } from "@/components/ui/badge"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Input } from "@/components/ui/input"
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
+import { Kbd } from "@/components/ui/kbd"
+import { toast } from "@/components/ui/toast"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { CommandPalette } from "@/components/CommandPalette"
+import { Preferences, type SettingsPage } from "@/components/Preferences"
+import { useAppearance } from "@/lib/appearance"
+import type { Runtime } from "@/lib/runtime"
+import { useUpdates } from "@/components/UpdateControl"
+import { Command as CommandIcon, Settings } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ProxyForm } from "@/components/ProxyForm"
@@ -52,7 +61,17 @@ function GettingStarted({ rules, hasProxy, action, open }: {
   </Empty>
 }
 
-export function Workspace({ preview, windows }: { preview: boolean; windows?: boolean }) {
+function setNotice(title: string, type = "success") {
+  if (!title) return toast.close()
+  toast.add({ title, type })
+}
+
+export function Workspace({ preview, windows, runtime }: { preview: boolean; windows?: boolean; runtime?: Runtime }) {
+  const appearance = useAppearance()
+  const info = runtime?.state === "ready" ? runtime.info : undefined
+  const updates = useUpdates(!!info?.updates, info?.version ?? "")
+  const [settings, setSettings] = useState<SettingsPage>()
+  const [command, setCommand] = useState(false)
   const [config, setConfig] = useState<Snapshot | undefined>(
     preview ? { revision: 0, proxies: [], rules: [] } : undefined,
   )
@@ -67,29 +86,25 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
   const [query, setQuery] = useState("")
   const searchRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
-    function focusSearch(event: KeyboardEvent) {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || !searchRef.current) return
-      if (document.querySelector('[role="dialog"]')) return
+    function shortcut(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.isComposing || !searchRef.current) return
+      if (document.querySelector('[data-slot="dialog-content"]')) return
+      switch (event.key.toLowerCase()) {
+        case "k": setCommand(true); break
+        case ",": setSettings("general"); break
+        case "f": searchRef.current.focus(); searchRef.current.select(); break
+        default: return
+      }
       event.preventDefault()
-      searchRef.current.focus()
-      searchRef.current.select()
     }
-    window.addEventListener("keydown", focusSearch)
-    return () => window.removeEventListener("keydown", focusSearch)
+    window.addEventListener("keydown", shortcut)
+    return () => window.removeEventListener("keydown", shortcut)
   }, [])
   // Warm the Windows list while the proxy is being configured.
   const ready = !!config
   useEffect(() => {
     if (windows && ready && !preview) void scanApplications()
   }, [windows, ready, preview])
-  const [notice, showNotice] = useState<{ text: string }>()
-  const setNotice = useCallback((text: string) => showNotice(text ? { text } : undefined), [])
-  useEffect(() => {
-    if (!notice) return
-    const timeout = setTimeout(() => showNotice(undefined), notice.text.length > 25 ? 6500 : 3000)
-    return () => clearTimeout(timeout)
-  }, [notice])
-
   const locked = !!config?.protectionLost?.cleanupPending
   useEffect(() => {
     if (!locked) return
@@ -97,7 +112,7 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
     setPending(undefined)
     setNotice("")
     setError("")
-  }, [locked, setNotice])
+  }, [locked])
 
   useEffect(() => {
     if (preview) return
@@ -109,7 +124,7 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
       setConfig(undefined)
       setError("")
     })
-  }, [preview, reload, setNotice])
+  }, [preview, reload])
 
   async function chooseFiles() {
     if (busy || preview || (editor?.type !== "rule" && editor?.type !== "shortcut") || !config) return
@@ -149,7 +164,7 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
       const next = await (credentials ? retryCredentials() : retryCleanup())
       setConfig(current => newest(current, next))
     } catch (e) {
-      setNotice(problem(e))
+      setNotice(problem(e), "error")
     } finally { setBusy(false) }
   }
 
@@ -178,8 +193,9 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
     setBusy(true)
     setNotice("")
     try {
-      setNotice(await launchApplication(config.revision, key))
-    } catch (e) { setNotice(problem(e, config)) }
+      const { message, warning } = await launchApplication(config.revision, key)
+      setNotice(message, warning ? "warning" : "success")
+    } catch (e) { setNotice(problem(e, config), "error") }
     finally { setBusy(false) }
   }
 
@@ -189,11 +205,11 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
     try {
       const next = await updateShortcuts(editor?.revision ?? config.revision, change)
       setConfig(current => newest(current, next))
-      setNotice(change.kind === "pin" ? "已添加到快速启动。" : "")
+      setNotice(change.kind === "remove" ? "已从快速启动移除。" : "已添加到快速启动。")
       close()
     } catch (e) {
       if (editor) setError(problem(e, config))
-      else setNotice(problem(e, config))
+      else setNotice(problem(e, config), "error")
     } finally { setBusy(false) }
   }
 
@@ -206,7 +222,7 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
       if (revision !== config.revision) throw { code: "staleRevision" }
       const next = await saveEdit(edit, revision, confirmation, passwordRef.current?.value)
       setConfig(current => newest(current, next))
-      setNotice("")
+      if (edit.command !== "save_rule" || edit.request.id) setNotice(edit.command.startsWith("delete") ? "已删除。" : "已保存。")
       if (edit.command === "save_proxy" && !edit.request.id) setQuery("")
       if (edit.command === "save_rule") {
         setTab("rules")
@@ -235,10 +251,10 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
             void scanApplications({ kind: "refresh" })
           }
         }
-        if (edit.command === "set_rule_enabled") setNotice(problem(e, config))
+        if (edit.command === "set_rule_enabled") setNotice(problem(e, config), "error")
         if (["staleRevision", "rolledBack", "applyFailed"].includes(issue?.code ?? "")) {
           close()
-          setNotice(problem(e))
+          setNotice(problem(e), "error")
           setConfig(undefined)
           setReload(v => v + 1)
         }
@@ -246,8 +262,20 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
     } finally { setBusy(false) }
   }
 
+  function navigate(key: typeof tab) {
+    setTab(key)
+    setQuery("")
+  }
+  function add(type: "shortcut" | "rule" | "proxy") {
+    if (!config || busy || locked) return
+    navigate(type === "shortcut" ? "shortcuts" : type === "rule" ? "rules" : "proxies")
+    const revision = config.revision
+    setEditor(type === "shortcut" ? { type, revision, selections: [] } : { type, revision })
+  }
+  const update = info?.updates ? () => { setSettings(undefined); updates.show() } : undefined
+
   return (
-    <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 px-4 pt-4 sm:px-7 sm:pt-6">
+    <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-2 px-3 pt-2 sm:px-5 sm:pt-3">
       {loss && <div className="flex items-center gap-3 rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">
           <CircleAlert className="size-4 shrink-0" />
           <p role="alert" className="flex-1">
@@ -260,18 +288,11 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
         <p className="flex-1">旧密码尚未从本机凭据库清除，已停止使用。请解锁凭据库后重试。</p>
         <Button variant="outline" disabled={busy || locked} onClick={() => retryRelease(true)}>重试清除</Button>
       </div>}
-      {notice && <p role="status" aria-live="polite" className="fixed bottom-10 left-1/2 z-40 flex w-max max-w-[calc(100vw-3rem)] -translate-x-1/2 items-center gap-3 rounded-xl bg-foreground py-2 pr-2 pl-4 text-sm text-background shadow-lg">
-        {notice.text}
-        <Button variant="ghost" className="shrink-0" size="icon-sm" aria-label="关闭提示" onClick={() => setNotice("")}><X /></Button>
-      </p>}
       <Tabs value={tab} onValueChange={key => {
-        if (key !== "rules" && key !== "proxies" && key !== "shortcuts") return
-        setTab(key)
-        setNotice("")
-        setQuery("")
-      }} className="min-h-36 flex-1 gap-0 overflow-hidden rounded-xl border bg-card shadow-xs">
+        if (key === "rules" || key === "proxies" || key === "shortcuts") navigate(key)
+      }} className="min-h-36 flex-1 gap-0">
         <div className="workspace-toolbar">
-          <TabsList aria-label="配置分类" variant="line">
+          <TabsList aria-label="配置分类">
             {(["shortcuts", "rules", "proxies"] as const).map(key => {
               const Icon = key === "rules" ? AppWindow : key === "proxies" ? Server : LayoutGrid
               return <TabsTrigger key={key} value={key} aria-label={key === "rules" ? "应用规则" : key === "proxies" ? "代理服务器" : "快速启动"}>
@@ -280,22 +301,27 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
               </TabsTrigger>
             })}
           </TabsList>
-          {!isEmpty && <>
-            <div className="relative ml-auto min-w-0 flex-1 sm:max-w-64">
-              <Search aria-hidden className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input ref={searchRef} className="h-9 bg-muted/60 pr-9 pl-9 text-sm" aria-keyshortcuts="Control+k Meta+k"
-                aria-label={rules ? "查找规则" : tab === "shortcuts" ? "查找快捷应用" : "查找代理"} value={query} onChange={e => setQuery(e.target.value)}
-                onKeyDown={e => { if (e.key === "Escape") setQuery("") }}
-                placeholder={tab !== "proxies" ? "查找应用、路径或代理" : "查找名称、类型或地址"} />
-              {query ? <Button className="absolute top-1 right-1" size="icon-sm" variant="ghost" aria-label="清除筛选" onClick={() => {
+          <InputGroup className="ml-auto min-w-0 flex-1 rounded-xl bg-card shadow-none sm:max-w-64">
+            <InputGroupAddon><Search /></InputGroupAddon>
+            <InputGroupInput ref={searchRef} aria-keyshortcuts="Control+f Meta+f"
+              aria-label={rules ? "查找规则" : tab === "shortcuts" ? "查找快捷应用" : "查找代理"} value={query}
+              onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === "Escape") setQuery("") }}
+              placeholder={tab === "proxies" ? "搜索代理" : "搜索应用或代理"} />
+            {query && <InputGroupAddon align="inline-end">
+              <Button size="icon-xs" variant="ghost" aria-label="清除筛选" onClick={() => {
                 setQuery("")
                 searchRef.current?.focus()
-              }}><X /></Button> : <kbd className="pointer-events-none absolute top-2 right-2 hidden rounded border bg-card px-1 text-[11px] text-muted-foreground min-[900px]:block">Ctrl K</kbd>}
-            </div>
-            {tab !== "shortcuts" && <Button size="lg" disabled={locked || busy} onClick={open}><Plus />{action}</Button>}
-          </>}
+              }}><X /></Button>
+            </InputGroupAddon>}
+          </InputGroup>
+          {!isEmpty && tab !== "shortcuts" && <Button disabled={locked || busy} onClick={open}><Plus />{action}</Button>}
+          <Button variant="ghost" className="gap-1.5 px-2" aria-label="命令面板" title="命令面板 (Ctrl / ⌘ K)"
+            aria-keyshortcuts="Control+k Meta+k" onClick={() => setCommand(true)}>
+            <CommandIcon /><Kbd className="hidden min-[960px]:inline-flex">{info?.platform === "macOS" ? "⌘" : "Ctrl"} K</Kbd>
+          </Button>
+          <Button variant="ghost" size="icon" aria-label="设置" title="设置 (Ctrl / ⌘ ,)" onClick={() => setSettings("general")}><Settings /></Button>
         </div>
-        <TabsContent key={tab} value={tab} className="flex min-h-0 flex-col overflow-y-auto">
+        <TabsContent key={tab} value={tab} className="flex min-h-0 flex-col overflow-y-auto rounded-2xl border bg-card shadow-xs">
           {tab === "shortcuts" ? <Launchpad config={config} term={term} busy={busy || preview || locked} onLaunch={launch}
             onAdd={() => setEditor({ type: "shortcut", revision: config.revision, selections: [] })}
             onRemove={key => customize({ kind: "remove", key })} /> : <fieldset disabled={locked} className={noResults ? "my-auto min-w-0" : "min-w-0"}>
@@ -337,15 +363,25 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
           </fieldset>}
         </TabsContent>
       </Tabs>
-      <footer className="flex items-center gap-2 pb-3 text-xs leading-5 text-muted-foreground">
+      <footer className="flex items-center gap-2 pb-2 text-xs leading-5 text-muted-foreground">
         <Info className="size-3.5 shrink-0" />
         <p>{preview ? "浏览器预览 · 无法保存配置或启用代理" : loss ? "请检查受影响的规则，应用可能直接联网。" :
           !config.canEnable && config.generation == null ? "仅通过本工具启动时传入代理。普通应用需支持代理环境变量。" :
           "仅在规则已生效且执行组件正常时提供保护。"}</p>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {info && <Button variant="ghost" size="sm" className="h-7 rounded-full p-0" aria-label={"关于应用 v" + info.version} onClick={() => setSettings("about")}>
+            <Badge variant="outline" className="h-6 bg-card/80 font-mono text-muted-foreground">v{info.version}</Badge>
+          </Button>}
+          {updates.button}
+        </div>
       </footer>
+      {settings && <Preferences page={settings} runtime={runtime} appearance={appearance} update={update} close={() => setSettings(undefined)} />}
+      {updates.dialog}
+      {command && <CommandPalette config={config} close={() => setCommand(false)} navigate={navigate}
+        settings={setSettings} update={update} add={busy || locked ? undefined : add} launch={preview || busy || locked ? undefined : launch} />}
       {(editor || pending) && !locked && <Dialog open onOpenChange={value => { if (!value && !busy) close() }}>
         <DialogContent showCloseButton={!busy}
-          initialFocus={picking ? () => document.querySelector<HTMLInputElement>('[role="dialog"] input[type="search"]') : undefined}
+          initialFocus={picking ? () => document.querySelector<HTMLInputElement>('[data-slot="dialog-content"] input[type="search"]') : undefined}
           className={`max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-5 ${picking ? "max-md:gap-2 sm:max-w-[min(54rem,calc(100vw-2rem))]" : "sm:max-w-md"}`}>
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
@@ -377,7 +413,7 @@ export function Workspace({ preview, windows }: { preview: boolean; windows?: bo
                 preview={preview} onChange={selections => { setEditor({ ...editor, selections }); setError("") }} />}
               {editor?.type === "delete" && <p className="break-all">{editor.title}</p>}
             </div>
-            {error && <p role="alert" className="text-sm break-all text-destructive">{error}</p>}
+            {error && <Alert variant="destructive"><CircleAlert /><AlertDescription className="break-all">{error}</AlertDescription></Alert>}
           </div>
           <DialogFooter className="-mx-5 -mb-5 flex-row justify-end border-t bg-popover px-5 py-3 [&_button]:min-w-16">
             <Button variant="outline" disabled={busy} onClick={() => {

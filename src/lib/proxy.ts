@@ -75,7 +75,7 @@ const launchMessages = {
 
 export async function launchApplication(revision: number, key: string) {
   const mode = await invoke<keyof typeof launchMessages>("launch_application", { request: { revision, key } })
-  return launchMessages[mode]
+  return { message: launchMessages[mode], warning: mode === "restored" || mode === "environment" }
 }
 
 export interface Snapshot {

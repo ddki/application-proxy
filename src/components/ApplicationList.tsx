@@ -1,3 +1,6 @@
+import { Checkbox } from "@/components/ui/checkbox"
+import { Label } from "@/components/ui/label"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { useEffect, useRef, useState, type RefObject } from "react"
 import { AppWindow, FolderOpen, FolderPlus, RefreshCw, Search, Settings2, X } from "lucide-react"
 import { Input } from "@/components/ui/input"
@@ -37,17 +40,17 @@ export function ApplicationList({ items, selected, rules, proxies = [], disabled
         const rule = existing.get(app.appKey)
         const proxy = rule && "proxyId" in rule && byId.get(rule.proxyId)
         return <li key={app.appKey} className="relative">
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted/70 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring has-checked:bg-primary/8 has-checked:text-primary has-disabled:cursor-default has-disabled:opacity-60">
-            <input type="checkbox" className="size-4 shrink-0 cursor-pointer disabled:cursor-default" disabled={disabled || !!rule}
-              checked={checked.has(app.appKey)} onChange={({ currentTarget }) => {
+          <Label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted/70 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring has-checked:bg-primary/8 has-checked:text-primary has-disabled:cursor-default has-disabled:opacity-60">
+            <Checkbox aria-label={label ?? app.displayName} disabled={disabled || !!rule}
+              checked={checked.has(app.appKey)} onCheckedChange={next => {
                 // In the selected-only view the focused row is about to disappear.
-                if (!currentTarget.checked && focusOnEmpty && currentTarget === document.activeElement) {
-                  const row = currentTarget.closest("li")
+                if (!next && focusOnEmpty) {
+                  const row = document.activeElement?.closest("li")
                   const sibling = row?.nextElementSibling ?? row?.previousElementSibling
-                  const target = sibling?.querySelector("input") ?? focusOnEmpty.current
+                  const target = sibling?.querySelector<HTMLElement>('[role="checkbox"]') ?? focusOnEmpty.current
                   target?.focus()
                 }
-                onChange(currentTarget.checked
+                onChange(next
                   ? mergeApplications(selected, [item]) : selected.filter(s => s.app.appKey !== app.appKey))
               }} />
             <span className="grid size-7 shrink-0 place-items-center"><ProgramIcon icon={catalog?.icons[app.appKey]} /></span>
@@ -56,12 +59,14 @@ export function ApplicationList({ items, selected, rules, proxies = [], disabled
               <span className={`mt-0.5 block text-xs leading-4 text-muted-foreground ${focusOnEmpty ? "break-all" : "truncate"}`}>{app.location}</span>
             </span>
             {rule && <span className="text-xs">{"proxyId" in rule ? "已有规则" : "已添加"}</span>}
-          </label>
-          {rule && proxy && <details className="px-3 pb-2 pl-10 text-xs leading-5">
-            <summary className="cursor-pointer text-primary">查看原规则</summary>
+          </Label>
+          {rule && proxy && <Collapsible className="px-3 pb-2 pl-10 text-xs leading-5">
+            <CollapsibleTrigger render={<Button type="button" variant="link" size="xs" />}>查看原规则</CollapsibleTrigger>
+            <CollapsibleContent>
             <div className="break-all">{proxy.name} · {proxy.kind.toUpperCase()} · {address(proxy)}</div>
             <div>{rule.onFailure === "restore" ? "检查失败时常规启动，可能直接联网" : "检查失败时取消启动"}</div>
-          </details>}
+            </CollapsibleContent>
+          </Collapsible>}
         </li>
       })}
     </ul>
@@ -117,7 +122,7 @@ export function ApplicationPicker({ selected, rules, proxies, onChange, onPick, 
             className="h-9 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
             value={query} onChange={event => setQuery(event.target.value)}
             onKeyDown={event => { if (event.key === "Enter") event.preventDefault() }} />
-          {query && <button type="button" aria-label="清除搜索" onClick={() => setQuery("")}><X className="size-4" /></button>}
+          {query && <Button size="icon-xs" variant="ghost" type="button" aria-label="清除搜索" onClick={() => setQuery("")}><X className="size-4" /></Button>}
           <span className="text-xs tabular-nums text-muted-foreground">{visible.length} 项</span>
           <Button type="button" size="icon" variant="ghost" aria-label="重新扫描" title="重新扫描"
             disabled={disabled || loading} onClick={() => void scanApplications({ kind: "refresh" })}>
@@ -125,7 +130,7 @@ export function ApplicationPicker({ selected, rules, proxies, onChange, onPick, 
           </Button>
         </div>
         {catalog?.limited && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">部分目录不可读取或已达扫描上限，可直接选择文件。</p>}
-        {error && <p className="p-3 text-xs text-destructive" role="alert">{error} <button type="button" className="underline" onClick={() => void scanApplications({ kind: "refresh" })}>重试</button></p>}
+        {error && <p className="p-3 text-xs text-destructive" role="alert">{error} <Button variant="link" size="xs" type="button" className="underline" onClick={() => void scanApplications({ kind: "refresh" })}>重试</Button></p>}
         {visible.length > 0 ? <ApplicationList proxies={proxies} items={visible} selected={selected} rules={rules}
           focusOnEmpty={onlySelected ? selectionToggle : undefined} disabled={disabled} onChange={onChange} /> :
           <p role="status" className="px-4 py-8 text-center text-sm text-muted-foreground">
@@ -134,15 +139,15 @@ export function ApplicationPicker({ selected, rules, proxies, onChange, onPick, 
           </p>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-        <button ref={selectionToggle} type="button" className="rounded px-1 py-1 text-primary hover:underline"
+        <Button variant="link" size="xs" ref={selectionToggle} type="button" className="rounded px-1 py-1 text-primary hover:underline"
           aria-pressed={onlySelected} onClick={() => { setOnlySelected(!onlySelected); setQuery("") }}>
           {onlySelected ? "显示全部" : `已选 ${selected.length} 个应用`}
-        </button>
+        </Button>
         <div className="flex items-center gap-3">
-          {!onlySelected && <button type="button" disabled={disabled || !available.length}
-            className="text-primary disabled:text-muted-foreground" onClick={() => onChange(mergeApplications(selected, available))}>全选结果</button>}
-          <button type="button" disabled={disabled || !selected.length} className="flex items-center gap-1 disabled:text-muted-foreground"
-            onClick={() => { onChange([]); setOnlySelected(false) }}><X className="size-3" />清空</button>
+          {!onlySelected && <Button variant="link" size="xs" type="button" disabled={disabled || !available.length}
+            className="text-primary disabled:text-muted-foreground" onClick={() => onChange(mergeApplications(selected, available))}>全选结果</Button>}
+          <Button variant="link" size="xs" type="button" disabled={disabled || !selected.length} className="flex items-center gap-1 disabled:text-muted-foreground"
+            onClick={() => { onChange([]); setOnlySelected(false) }}><X className="size-3" />清空</Button>
         </div>
       </div>
     </div>

@@ -135,8 +135,8 @@ test("application scan keeps selections across filters and excludes existing rul
     items, selected, rules: [existing], query: "", loading: false,
   }))
   assert.match(html, /已有规则/)
-  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 3)
-  assert.equal((html.match(/checked=""/g) ?? []).length, 2)
+  assert.equal((html.match(/role="checkbox"/g) ?? []).length, 3)
+  assert.equal((html.match(/aria-checked="true"/g) ?? []).length, 2)
   assert.match(html, /disabled=""/)
   assert.ok(html.includes("Alpha/app.exe"))
   assert.ok(html.includes("Beta/app.exe"))

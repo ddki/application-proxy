@@ -31,3 +31,18 @@ export function installUpdate(version: string) {
   if (!isTauri()) return Promise.reject(new Error("preview"))
   return invoke<void>("install_update", { version })
 }
+
+export interface DesktopOptions {
+  startup: boolean | null
+  background: boolean
+}
+
+export function readOptions() {
+  if (!isTauri()) return Promise.reject(new Error("preview"))
+  return invoke<DesktopOptions>("desktop_options")
+}
+
+export function setOption(key: keyof DesktopOptions, enabled: boolean) {
+  if (!isTauri()) return Promise.reject(new Error("preview"))
+  return invoke<DesktopOptions>("set_desktop_option", { key, enabled })
+}

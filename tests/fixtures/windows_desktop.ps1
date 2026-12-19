@@ -133,7 +133,22 @@ function Test-Window([bool]$restart) {
         if (Get-NetTCPConnection -State Listen | Where-Object OwningProcess -eq $app.Id) { throw 'Unexpected listener' }
         $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
         Invoke-Widget '取消'
-        Invoke-Widget '退出'
+        Invoke-Widget '设置'
+        if (!$restart) {
+            $marker = Join-Path $profileDir 'close-to-tray'
+            foreach ($expected in $true, $false) {
+                $toggle = Wait-ForUi 'background toggle' {
+                    $item = $window.FindAll($descendants, $all) |
+                        Where-Object { $_.Current.Name -eq '后台常驻' -and $_.Current.IsEnabled -and
+                            $_.GetSupportedPatterns().ProgrammaticName -contains 'TogglePatternIdentifiers.Pattern' } |
+                        Select-Object -First 1
+                    if ($item) { $item.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern) }
+                }
+                $toggle.Toggle()
+                $null = Wait-ForUi "tray preference $expected" { (Test-Path -LiteralPath $marker) -eq $expected }
+            }
+        }
+        Invoke-Widget '退出应用'
         Invoke-Widget '确认退出'
         if (!$app.WaitForExit(20000) -or $app.ExitCode -ne 0) { throw 'Unclean exit' }
     } finally {

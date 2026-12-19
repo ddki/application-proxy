@@ -1,6 +1,8 @@
 fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         "runtime_info",
+        "desktop_options",
+        "set_desktop_option",
         "check_update",
         "install_update",
         "request_exit",

@@ -88,10 +88,11 @@ def type_into(process, label, value):
 
 
 def quit_app(process):
-    click(process, "退出")
+    click(process, "设置")
+    click(process, "退出应用")
     click(process, "取消")
-    find(process, "运行信息", "combo box")
-    click(process, "退出")
+    click(process, "设置")
+    click(process, "退出应用")
     click(process, "确认退出")
     if process.wait(timeout=20):
         raise RuntimeError("The desktop process did not exit cleanly")
@@ -114,8 +115,9 @@ def exercise(folder):
         find(app, "添加代理", "push button")
         subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Application Proxy$",
                         "windowfocus", "--sync"], check=True)
-        click(app, "运行信息", "combo box")
-        find(app, "Linux", "description value")
+        click(app, "设置")
+        click(app, "关于", "page tab")
+        find(app, "复制 GitHub 地址", "push button")
         subprocess.run(["xdotool", "key", "Escape"], check=True)
         click(app, "添加代理")
         type_into(app, "代理名称", "Office")

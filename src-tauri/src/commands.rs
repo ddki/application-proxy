@@ -16,6 +16,10 @@ pub fn window_event(window: &Window, event: &WindowEvent) {
     }
     if let WindowEvent::CloseRequested { api, .. } = event {
         api.prevent_close();
+        #[cfg(windows)]
+        if crate::desktop_options::hide_on_close(window) {
+            return;
+        }
         prompt_exit(window.app_handle());
     }
 }
@@ -742,4 +746,43 @@ pub(crate) async fn install_update(app: AppHandle, version: String) -> Result<()
     })
     .await
     .map_err(|_| "install")?
+}
+
+#[derive(Serialize)]
+pub(crate) struct DesktopOptions {
+    pub startup: Option<bool>,
+    pub background: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum DesktopOption {
+    Startup,
+    Background,
+}
+
+#[tauri::command]
+pub(crate) fn desktop_options(_app: AppHandle) -> Result<DesktopOptions, &'static str> {
+    #[cfg(windows)]
+    return Ok(crate::desktop_options::read(&_app));
+    #[cfg(not(windows))]
+    Err("unsupported")
+}
+
+#[tauri::command]
+pub(crate) fn set_desktop_option(
+    app: AppHandle,
+    key: DesktopOption,
+    enabled: bool,
+) -> Result<DesktopOptions, &'static str> {
+    #[cfg(windows)]
+    {
+        crate::desktop_options::set(&app, key, enabled)?;
+        Ok(crate::desktop_options::read(&app))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, key, enabled);
+        Err("unsupported")
+    }
 }

@@ -1,5 +1,7 @@
 mod applications;
 mod commands;
+#[cfg(windows)]
+mod desktop_options;
 pub mod dns;
 pub mod forward;
 #[cfg(test)]
@@ -20,9 +22,16 @@ pub mod vault;
 pub fn run() {
     tauri::Builder::default()
         .manage(session::Desktop::default())
+        .setup(|_app| {
+            #[cfg(windows)]
+            desktop_options::setup(_app.handle());
+            Ok(())
+        })
         .on_window_event(commands::window_event)
         .invoke_handler(tauri::generate_handler![
             commands::runtime_info,
+            commands::desktop_options,
+            commands::set_desktop_option,
             commands::check_update,
             commands::install_update,
             commands::request_exit,

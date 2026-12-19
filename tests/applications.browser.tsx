@@ -140,7 +140,7 @@ async function check(label: string, condition: () => unknown) {
   const panel = document.querySelector('[role="tabpanel"]')
   throw new Error(label + " viewport=" + [innerWidth, innerHeight].join("x") +
     " panel=" + [panel?.clientWidth, panel?.scrollWidth, document.documentElement.scrollWidth, document.querySelector("footer")?.getBoundingClientRect().bottom].join(",") +
-    " events=" + exits.join() + " open=" + !!document.querySelector("[role=dialog][data-open]"))
+    " events=" + exits.join() + " open=" + !!document.querySelector("[data-slot=dialog-content][data-open]"))
 }
 
 async function run() {
@@ -148,10 +148,12 @@ async function run() {
   await check("default launchpad", () => button("添加应用") && document.querySelector("[role=tab]") === tab("快速启动"))
   const available = () => document.querySelector<HTMLButtonElement>('[aria-label="有新版本 v1.0.1"]')
   await check("auto check", () => available() && updates === 1)
+  await check("icon-only update and version badge", () => available()?.textContent === "" &&
+    document.querySelector('footer [data-slot="badge"]')?.textContent === "v1.0.0")
   available()!.click()
   await check("offer", () => button("稍后"))
   button("稍后")!.click()
-  await check("defer", () => !document.querySelector("[role=dialog]") && installs === 0)
+  await check("defer", () => !document.querySelector("[data-slot=dialog-content]") && installs === 0)
   available()!.click()
   await check("offer again", () => button("下载并安装"))
   button("下载并安装")!.click()
@@ -159,7 +161,7 @@ async function run() {
   button("重新检查")!.click()
   await check("current version", () => document.body.textContent?.includes("暂时没有可用更新"))
   button("关闭")?.click()
-  await check("close updates", () => !document.querySelector("[role=dialog]"))
+  await check("close updates", () => !document.querySelector("[data-slot=dialog-content]"))
   tab("应用规则").click()
   await check("open", () => button("添加规则"))
   await check("desktop layout", () => {
@@ -168,16 +170,42 @@ async function run() {
     return panel && status && status.getBoundingClientRect().bottom <= innerHeight + 1 &&
       panel.scrollWidth <= panel.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth
   })
-  const theme = () => document.querySelector<HTMLButtonElement>('button[aria-label*="主题"]')!
   const dark = () => document.documentElement.classList.contains("dark")
   const initial = dark()
-  const background = getComputedStyle(document.body).backgroundColor
-  theme().click()
-  await check("switch theme", () => dark() !== initial && getComputedStyle(document.body).backgroundColor !== background)
-  theme().click()
+  const radio = (name: string) => document.querySelector<HTMLElement>('[role=radio][aria-label="' + name + '"]')!
+  const pressCtrl = (key: string) => document.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true }))
+  document.querySelector<HTMLButtonElement>('[aria-label="设置"]')!.click()
+  await check("settings", () => tab("外观") && button("退出应用"))
+  tab("外观").click()
+  await check("eight themes", () => document.querySelectorAll('[aria-label="主题配色"] [role=radio]').length === 8)
+  radio(initial ? "浅色" : "深色").click()
+  await check("switch theme", () => dark() !== initial)
+  radio("紫藤").click()
+  await check("palette", () => document.documentElement.dataset.theme === "violet" && localStorage.getItem("appearance.v1")?.includes("violet"))
+  radio("跟随系统").click()
   await check("restore theme", () => dark() === initial)
+  tab("关于").click()
+  await check("about", () => {
+    const about = document.querySelector("[data-slot=dialog-content] h3")?.closest("[role=tabpanel]")?.textContent
+    return ["Application Proxy", "https://github.com/ddki/application-proxy", "作者ddki", "开源协议MIT"].every(part => about?.includes(part))
+  })
+  document.querySelector<HTMLButtonElement>('[data-slot="dialog-close"]')!.click()
+  await check("close settings", () => !document.querySelector("[data-slot=dialog-content]"))
+  const command = async (search: string) => {
+    pressCtrl("k")
+    await check("command focus", () => document.activeElement?.matches("[cmdk-input]"))
+    const input = document.activeElement as HTMLInputElement
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, search)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+    await check("command match", () => document.querySelector('[cmdk-item][aria-selected=true]')?.textContent?.includes(search))
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    await check("command dismissed", () => !document.querySelector("[cmdk-input]"))
+  }
+  await command("代理服务器")
+  await check("command navigation", () => tab("代理服务器").getAttribute("aria-selected") === "true")
+  await command("应用规则")
   const filter = document.querySelector<HTMLInputElement>('input[aria-label="查找规则"]')!
-  document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))
+  pressCtrl("f")
   await check("focus shortcut", () => document.activeElement === filter)
   function typeFilter(value: string) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filter, value)
@@ -195,23 +223,25 @@ async function run() {
   edit.click()
   await check("missing file", () => document.querySelector('[role="alert"]')?.textContent?.includes("重新选择程序"))
   button("取消")!.click()
-  await check("close editor", () => !document.querySelector("[role=dialog]"))
+  await check("close editor", () => !document.querySelector("[data-slot=dialog-content]"))
   await check("restore focus", () => document.activeElement === edit)
   button("添加规则")!.click()
   await check("retry", () => button("重试"))
   await check("focus search", () => document.activeElement === document.querySelector('input[type=search]'))
   button("重试")!.click()
-  const boxes = () => document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")
-  await check("list", () => boxes().length === 3 && boxes()[2].disabled)
-  const dialog = document.querySelector<HTMLElement>("[role=dialog]")!
+  const boxes = () => document.querySelectorAll<HTMLElement>('ul[aria-label="本机应用列表"] [role=checkbox]')
+  const checked = (index: number) => boxes()[index].getAttribute("aria-checked") === "true"
+  await check("list", () => boxes().length === 3 && boxes()[2].matches("[data-disabled]"))
+  const dialog = document.querySelector<HTMLElement>("[data-slot=dialog-content]")!
   await check("layout", () => dialog && dialog.scrollWidth <= dialog.clientWidth + 1)
   await check("save stays visible", () => button("保存")!.getBoundingClientRect().bottom <= innerHeight + 1)
   const visiblePolicy = [...dialog.querySelectorAll("fieldset,select")].filter(el =>
     el.textContent?.includes("取消启动") && el.getClientRects().length > 0)
   if (visiblePolicy.length !== 1) throw new Error("Expected exactly one visible failure policy")
-  const original = document.querySelector<HTMLDetailsElement>("details")!
-  original.querySelector("summary")!.click()
-  await check("view existing", () => original.open && original.textContent?.includes("localhost:8080"))
+  const original = button("查看原规则")!
+  original.click()
+  await check("view existing", () => original.getAttribute("aria-expanded") === "true" &&
+    dialog.querySelector('[data-slot="collapsible-content"]')?.textContent?.includes("localhost:8080"))
   boxes()[0].click()
   await check("first", () => button("已选 1 个应用"))
   const search = document.querySelector<HTMLInputElement>("input[type=search]")!
@@ -227,20 +257,20 @@ async function run() {
   await check("remove selected", () => boxes().length === 1 && button("保存"))
   await check("focus remaining choice", () => document.activeElement === boxes()[0])
   button("显示全部")!.click()
-  await check("keep choice", () => boxes().length === 3 && boxes()[1].checked && !boxes()[0].checked)
+  await check("keep choice", () => boxes().length === 3 && checked(1) && !checked(0))
   button("已选 1 个应用")!.click()
-  await check("last selected", () => boxes().length === 1 && boxes()[0].checked)
+  await check("last selected", () => boxes().length === 1 && checked(0))
   boxes()[0].focus()
   boxes()[0].click()
   await check("focus empty selection", () => boxes().length === 0 && document.activeElement === button("显示全部"))
   button("显示全部")!.click()
-  await check("show catalog", () => boxes().length === 3 && !boxes()[1].checked)
+  await check("show catalog", () => boxes().length === 3 && !checked(1))
   boxes()[1].click()
   await check("select again", () => button("已选 1 个应用"))
   button("取消")!.click()
-  await check("cancel", () => !document.querySelector("[role=dialog]") && saves.length === 0)
+  await check("cancel", () => !document.querySelector("[data-slot=dialog-content]") && saves.length === 0)
   button("添加规则")!.click()
-  await check("reopen", () => boxes().length === 3 && !boxes()[0].checked)
+  await check("reopen", () => boxes().length === 3 && !checked(0))
   if (scans !== 2) throw new Error("Reopened list must reuse the scan")
   await check("icon", () => document.querySelector<HTMLImageElement>('ul[aria-label="本机应用列表"] img')?.naturalWidth)
   button("扫描目录")!.click()
@@ -251,20 +281,20 @@ async function run() {
   await check("remove folder", () => boxes().length === 3 && !document.body.textContent?.includes("C:/Custom apps"))
   button("扫描目录")!.click()
   boxes()[0].click()
-  await check("before refresh", () => boxes()[0].checked)
+  await check("before refresh", () => checked(0))
   document.querySelector<HTMLButtonElement>('button[aria-label="重新扫描"]')!.click()
-  await check("refresh", () => scans === 5 && boxes()[0].checked)
+  await check("refresh", () => scans === 5 && checked(0))
   button("全选结果")!.click()
   await check("all", () => button("保存 2 条规则"))
   button("保存 2 条规则")!.click()
   await check("invalid target", () => removed && saves.length === 0 && document.querySelector("[role=alert]")?.textContent?.includes("Beta.exe") && button("已选 1 个应用") && boxes().length === 2)
-  await check("retained", () => boxes()[0].checked && !button("选择文件")!.disabled)
+  await check("retained", () => checked(0) && !button("选择文件")!.disabled)
   removed = false
   button("选择文件")!.click()
   await check("manual", () => button("保存 3 条规则"))
   button("保存 3 条规则")!.click()
   await check("atomic", () => saves.length === 1 && saves[0].join() === "Alpha,Beta,手动")
-  await check("saved", () => !document.querySelector("[role=dialog]") && button("启用"))
+  await check("saved", () => !document.querySelector("[data-slot=dialog-content]") && button("启用"))
   button("启用")!.click()
   await check("permission notice", () => button("确认变更") && document.body.textContent?.includes("临时监听"))
   button("取消")!.click()
@@ -273,7 +303,7 @@ async function run() {
   await check("second enable", () => button("确认变更"))
   button("确认变更")!.click()
   await check("changed impact", () => document.querySelector('[aria-label="变更影响范围"]')?.textContent?.includes("child.exe")
-    && document.querySelector('[role=dialog] [role=alert]')?.textContent?.includes("运行实例已变化") && !button("停用"))
+    && document.querySelector('[data-slot=dialog-content] [role=alert]')?.textContent?.includes("运行实例已变化") && !button("停用"))
   button("确认变更")!.click()
   await check("active", () => button("停用") && document.body.textContent?.includes("UDP · 已阻止") && document.body.textContent?.includes("继承自 已有.exe"))
   document.querySelector<HTMLButtonElement>('button[aria-label="编辑规则 已有.exe"]')!.click()
@@ -300,7 +330,7 @@ async function run() {
   document.dispatchEvent(new Event("visibilitychange"))
   await check("protection lost", () => button("重试清理") && !document.body.textContent?.includes("已阻止") && button("添加规则")!.disabled)
   button("重试清理")!.click()
-  await check("clean", () => !document.querySelector("[role=dialog]") && !button("重试清理") && document.body.textContent?.includes("已完成清理") && !button("添加规则")!.disabled)
+  await check("clean", () => !document.querySelector("[data-slot=dialog-content]") && !button("重试清理") && document.body.textContent?.includes("已完成清理") && !button("添加规则")!.disabled)
   snapshot = { ...config, revision: 2, sequence: 6, canEnable: false, vaultAvailable: true, proxies: activated.proxies }
   document.dispatchEvent(new Event("visibilitychange"))
   tab("代理服务器").click()
@@ -319,7 +349,7 @@ async function run() {
   }
   await check("policy shared across layouts", () => fallback.getAttribute("aria-checked") === "true" && compactPolicy.value === "restore")
   button("取消")!.click()
-  await check("cancel preset", () => !document.querySelector("[role=dialog]"))
+  await check("cancel preset", () => !document.querySelector("[data-slot=dialog-content]"))
   editProxy()!.click()
   await check("login option", () => document.querySelector("#edit [role=switch]"))
   const kind = (label: string) => document.querySelector<HTMLElement>('#edit [role=radio][aria-label="' + label + '"]')!
@@ -346,7 +376,7 @@ async function run() {
   editProxy()!.click()
   await check("never prefills password", () => pass()?.value === "" && document.body.textContent?.includes("清除已有密码"))
   await check("credential layout", () => {
-    const dialog = document.querySelector<HTMLElement>("[role=dialog]")!
+    const dialog = document.querySelector<HTMLElement>("[data-slot=dialog-content]")!
     return dialog.scrollWidth <= dialog.clientWidth + 1 && dialog.clientHeight <= innerHeight
   })
   snapshot = { ...config, revision: 4, sequence: 8, canEnable: true, proxies: [{ ...config.proxies[0], name: "Remote update" }] }
@@ -362,19 +392,27 @@ async function run() {
   named("固定到快速启动 已有.exe")!.click()
   await check("pinned", () => named("固定到快速启动 已有.exe")?.disabled && pins.length === 1)
   await check("floating notice", () => {
-    const toast = document.querySelector('[role=status]')
-    return toast && getComputedStyle(toast).position === "fixed"
+    const toast = document.querySelector('[data-slot=toast-viewport]')
+    return toast?.textContent?.includes("已添加到快速启动") && getComputedStyle(toast).position === "fixed"
   })
+  // The DOM node stays mounted during the slide-out transition.
+  const pinnedToast = () => [...document.querySelectorAll('[data-slot="toast"]:not([data-ending-style])')]
+    .some(el => el.textContent?.includes("已添加到快速启动"))
+  await new Promise(resolve => setTimeout(resolve, 4600))
+  if (!pinnedToast()) throw new Error("Toast closed too early")
+  await check("five second dismissal", () => !pinnedToast())
   tab("快速启动").click()
   await check("pad", () => named("启动 已有") && button("添加应用"))
   button("添加应用")!.click()
-  await check("shortcut picker", () => boxes().length >= 2 && boxes()[boxes().length - 1].disabled)
+  await check("shortcut picker", () => boxes().length >= 2 && boxes()[boxes().length - 1].matches("[data-disabled]"))
   boxes()[0].click()
   await check("selection", () => button("添加所选应用") && !button("添加所选应用")!.disabled)
   button("添加所选应用")!.click()
   await check("new shortcut", () => named("启动 Alpha") && pins.length === 2)
   named("启动 Alpha")!.click()
   await check("regular launch", () => document.body.textContent?.includes("常规启动，未传入") && launches.join() === "已有,Alpha")
+  await command("Alpha")
+  await check("launch once from command", () => launches.join() === "已有,Alpha,Alpha")
   button("编辑")!.click()
   await check("edit pad", () => named("移除 Alpha"))
   named("移除 Alpha")!.click()
@@ -382,9 +420,9 @@ async function run() {
   await emit("confirm-exit", { token: "token", affected: ["C:/Apps/Alpha.exe"] })
   await check("prompt", () => button("确认退出") && document.querySelector('[aria-label="受影响应用"]')?.textContent?.includes("Alpha.exe") && document.body.textContent?.includes("30 秒后中断"))
   button("取消")!.click()
-  await check("cancel exit", () => !document.querySelector("[role=dialog][data-open]") && exits.join() === "shown,cancel")
+  await check("cancel exit", () => !document.querySelector("[data-slot=dialog-content][data-open]") && exits.join() === "shown,cancel")
   await emit("confirm-exit", { token: "token", affected: ["C:/Apps/Alpha.exe"] })
-  await check("second prompt", () => exits.at(-1) === "shown" && document.querySelector("[role=dialog][data-open]"))
+  await check("second prompt", () => exits.at(-1) === "shown" && document.querySelector("[data-slot=dialog-content][data-open]"))
   button("确认退出")!.click()
   await check("confirm", () => exits.join() === "shown,cancel,shown,confirm")
   await emit("exit-progress", 19)
@@ -392,7 +430,7 @@ async function run() {
   await emit("exit-progress", 0)
   await check("retry cleanup", () => button("重试清理") && document.querySelector('[aria-label="受影响应用"]')?.textContent?.includes("Alpha.exe"))
   button("重试清理")!.click()
-  await check("retry error", () => !button("确认退出") && document.querySelector('[role=dialog][data-open] [role=alert]')?.textContent?.includes("未能重试清理"))
+  await check("retry error", () => !button("确认退出") && document.querySelector('[data-slot=dialog-content][data-open] [role=alert]')?.textContent?.includes("未能重试清理"))
   button("重试清理")!.click()
   await check("retry requested", () => exits.slice(-2).join() === "request,request")
 }

@@ -1,42 +1,14 @@
 import { useEffect, useState } from "react"
-import { Info, LogOut, Moon, RefreshCw, Sun } from "lucide-react"
-import { UpdateControl } from "@/components/UpdateControl"
+import { RefreshCw } from "lucide-react"
+import { Toaster } from "@/components/ui/toast"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { Workspace } from "@/components/Workspace"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog"
 import { onExitProgress, onExitRequest, requestExit } from "@/lib/proxy"
 import { readRuntime, type Runtime } from "@/lib/runtime"
-
-function RuntimeDialog({ runtime }: { runtime: Runtime }) {
-  const details = runtime.state === "ready"
-    ? [["应用版本", runtime.info.version], ["目标平台", runtime.info.platform], ["处理器架构", runtime.info.arch]]
-    : [["运行模式", "浏览器预览"], ["桌面端", "未连接"]]
-
-  return (
-    <Dialog>
-      <DialogTrigger render={<Button size="icon" variant="ghost" aria-label="运行信息" title="运行信息" />}>
-        <Info />
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>运行信息</DialogTitle>
-          <DialogDescription>Application Proxy</DialogDescription>
-        </DialogHeader>
-        <dl className="flex flex-col gap-3">
-          {details.map(([name, value]) => (
-            <div key={name} className="flex justify-between">
-              <dt className="text-muted-foreground">{name}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-      </DialogContent>
-    </Dialog>
-  )
-}
 
 function ExitControl({ ready }: { ready: boolean }) {
   const [token, setToken] = useState("")
@@ -101,8 +73,6 @@ function ExitControl({ ready }: { ready: boolean }) {
   }
 
   return <>
-    {ready && <Button variant="ghost" size="icon" aria-label="退出" title="退出"
-      disabled={busy} onClick={requestOrRetryExit}><LogOut /></Button>}
     {error && !token && remaining === undefined && <span role="alert" className="text-xs text-destructive">请尝试关闭窗口</span>}
     {remaining !== undefined && <Dialog open>
       <DialogContent showCloseButton={false}>
@@ -138,12 +108,7 @@ function ExitControl({ ready }: { ready: boolean }) {
 }
 
 export function App() {
-  const [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches)
   const [runtime, setRuntime] = useState<Runtime>({ state: "loading" })
-
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", dark)
-  }, [dark])
 
   useEffect(() => {
     if (runtime.state !== "loading") return
@@ -155,30 +120,20 @@ export function App() {
   }, [runtime.state])
 
   return (
-    <div className="flex h-dvh flex-col">
-      <header className="border-b bg-card">
-        <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-7">
-          <img src="./app-icon.svg" alt="" className="mr-0.5 size-7 shadow-sm" />
-          <span className="font-semibold tracking-tight">Application Proxy</span>
-          {runtime.state === "ready" && <Badge variant="secondary">v{runtime.info.version}</Badge>}
-          <div className="ml-auto flex items-center gap-1 text-muted-foreground">
-            {runtime.state === "ready" && runtime.info.updates && <UpdateControl current={runtime.info.version} />}
-            <RuntimeDialog runtime={runtime} />
-            <Button variant="ghost" size="icon" title={dark ? "切换浅色主题" : "切换深色主题"} aria-label={dark ? "切换浅色主题" : "切换深色主题"} onClick={() => setDark(!dark)}>
-              {dark ? <Sun /> : <Moon />}
-            </Button>
-            {runtime.state !== "preview" && <ExitControl ready={runtime.state === "ready"} />}
-          </div>
+    <TooltipProvider delay={400}>
+      <Toaster limit={3} timeout={5000}>
+        <div className="flex h-dvh flex-col">
+          {runtime.state !== "preview" && <ExitControl ready={runtime.state === "ready"} />}
+          {runtime.state === "ready" || runtime.state === "preview" ?
+            <Workspace runtime={runtime} preview={runtime.state === "preview"} windows={runtime.state === "ready" && runtime.info.platform === "Windows"} /> :
+            <main className="m-auto grid justify-items-center gap-4 p-8">
+              <p role="status">{runtime.state === "error" ? "无法连接桌面端，请重试。" : "正在读取本机运行信息…"}</p>
+              {runtime.state === "error" && <Button onClick={() => setRuntime({ state: "loading" })}>
+                <RefreshCw />重试
+              </Button>}
+            </main>}
         </div>
-      </header>
-      {runtime.state === "ready" || runtime.state === "preview" ?
-        <Workspace preview={runtime.state === "preview"} windows={runtime.state === "ready" && runtime.info.platform === "Windows"} /> :
-        <main className="m-auto grid justify-items-center gap-4 p-8">
-          <p role="status">{runtime.state === "error" ? "无法连接桌面端，请重试。" : "正在读取本机运行信息…"}</p>
-          {runtime.state === "error" && <Button onClick={() => setRuntime({ state: "loading" })}>
-            <RefreshCw />重试
-          </Button>}
-        </main>}
-    </div>
+      </Toaster>
+    </TooltipProvider>
   )
 }

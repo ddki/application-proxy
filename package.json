@@ -1,6 +1,9 @@
 {
   "name": "application-proxy",
   "private": true,
+  "author": "ddki",
+  "homepage": "https://github.com/ddki/application-proxy",
+  "license": "MIT",
   "version": "0.1.0",
   "type": "module",
   "packageManager": "pnpm@12.29.0",
@@ -22,6 +25,7 @@
     "@fontsource-variable/geist": "^5.3.1",
     "@tauri-apps/api": "^2.13.0",
     "class-variance-authority": "^0.7.1",
+    "cmdk": "1.1.1",
     "cn": "^0.5.2",
     "lucide-react": "^1.92.0",
     "react": "^19.3.1",

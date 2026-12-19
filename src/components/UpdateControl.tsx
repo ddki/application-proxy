@@ -1,10 +1,11 @@
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useCallback, useEffect, useState } from "react"
 import { Download, LoaderCircle, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { checkUpdate, installUpdate } from "@/lib/runtime"
 
-export function UpdateControl({ current }: { current: string }) {
+export function useUpdates(enabled: boolean, current: string) {
   const [open, setOpen] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
   const [state, setState] = useState<"checking" | "ready" | "error" | "installing" | "failed">("checking")
@@ -16,9 +17,10 @@ export function UpdateControl({ current }: { current: string }) {
     } catch { setState("error") }
   }, [])
   useEffect(() => {
+    if (!enabled) return
     const timer = setTimeout(check, 0)
     return () => clearTimeout(timer)
-  }, [check])
+  }, [check, enabled])
 
   const installing = state === "installing"
   const available = version && state !== "error"
@@ -30,14 +32,19 @@ export function UpdateControl({ current }: { current: string }) {
     catch { setState("failed") }
   }
 
-  return <>
-    <Button variant="ghost" size="icon" className="relative" title={title} aria-label={title} onClick={() => {
-      setOpen(true)
-      if (state === "error" || (state === "ready" && !version)) void check()
-    }}>
-      {available ? <><Download className="text-primary" /><span className="absolute top-1 right-1 size-2 rounded-full bg-primary" /></> : <RefreshCw />}
-    </Button>
-    {open && <Dialog open onOpenChange={value => { if (!installing) setOpen(value) }}>
+  const show = () => {
+    if (!enabled) return
+    setOpen(true)
+    if (state === "error" || (state === "ready" && !version)) void check()
+  }
+  const button = enabled && <Tooltip>
+    <TooltipTrigger render={<Button variant="ghost" size="icon-sm" className="rounded-full text-primary"
+      aria-label={title} onClick={show} />}>
+      {available ? <Download /> : <RefreshCw className={state === "checking" ? "animate-spin" : undefined} />}
+    </TooltipTrigger>
+    <TooltipContent>{title}</TooltipContent>
+  </Tooltip>
+  const dialog = open && <Dialog open onOpenChange={value => { if (!installing) setOpen(value) }}>
       <DialogContent showCloseButton={!installing}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -55,6 +62,6 @@ export function UpdateControl({ current }: { current: string }) {
             state === "ready" && version && <Button onClick={install}><Download />下载并安装</Button>}
         </DialogFooter>
       </DialogContent>
-    </Dialog>}
-  </>
+    </Dialog>
+  return { button, dialog, show }
 }
