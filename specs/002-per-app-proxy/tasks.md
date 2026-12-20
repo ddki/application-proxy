@@ -124,6 +124,7 @@ description: "按应用指定代理的实施任务与独立验收"
   - [x] Windows 桌面打包与独立验包入口已通过，EXE 与 MSI 均未签名，内嵌程序比对通过，摘要不符的 MSI 副本被拒绝。原生接管组件仍待验证。
 - [ ] T056 [P] 在 `scripts/package-macos.sh` 实现 macOS 打包与验包，核对宿主和扩展的团队与授权，完成签名、公证、发行包生成和公证结果校验。
 - [ ] T057 [P] 在 `scripts/package-linux.sh` 实现目标发行版的 Linux 打包与验包，生成签名包，核对包签名、组件清单、受限助手权限和卸载清理声明。
+  - 已完成未签名 deb 的打包与独立验包入口，核对版本、依赖、组件清单、程序摘要与异常签名成员。缺少 Linux 包签名凭据与受限助手，签名发行与卸载清理声明仍待完成。
 - [ ] T058 在三端按 `specs/002-per-app-proxy/quickstart.md` 第 6 节依次执行 bundle 和 verify-package，验证摘要不符、缺失必要组件或不符合平台签名要求的测试副本不能通过，记录同一构件的版本、摘要与验包结果到 `specs/002-per-app-proxy/validation.md`。
 - [ ] T059 在三端干净环境安装验包通过的同一发行构件，按 `specs/002-per-app-proxy/quickstart.md` 逐项复核 SC-001 至 SC-007、授权与卸载恢复，在 `specs/002-per-app-proxy/validation.md` 给出逐平台结论。任一缺证据或未达标均不可标记首版完成。
 

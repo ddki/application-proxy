@@ -597,3 +597,16 @@ Windows 的 `mise run check`、`mise run test`（81 项通过，5 项默认跳�
 | 退出后检查 | 无残留测试进程，未改动宿主的真实应用配置、系统代理或网络设置 |
 
 本机运行中 WebKitGTK/AT-SPI 出现 `dbind-WARNING` 与 `GLib-GObject-CRITICAL` 提示，属宿主桌面无障碍/portal 环境输出，不影响窗口交互结果。未在 macOS 或 Windows 实机复验本次 Linux 适配；真实带密码代理的目标应用联网出口仍需使用实际代理服务验证。
+
+
+## 2026-12-20 · Linux 未签名 deb 打包与独立验包
+
+在宿主 Deepin Linux 上新增 `scripts/package-linux.sh` 与 `tests/fixtures/linux_package.py`，通过 `mise run bundle-linux`、`mise run verify-package-linux`、`mise run test-linux-package` 执行。打包使用 `tauri build --bundles deb --no-sign --no-binary-patching`，输出到 `target/linux/`，不进行签名，未安装到系统。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| `scripts/package-linux.sh` | 生成 `target/linux/application-proxy_0.1.0_amd64.deb`（5,338,708 字节）与 `.sha256`；内置程序 SHA-256 `3c65a13fa7af1261344c6bf80b9ff1a803cecdd8615dcd439474da2919b3a4df`，DEB SHA-256 `3fa65e83f6578a2d05fa39a017f21f7ad303f5e5f955bee2b59e078fc01ec09f` |
+| `scripts/package-linux.sh --verify-only` | 核对摘要、包名、版本、架构、依赖、组件清单、全部安装路径与内置程序摘要，通过 |
+| `tests/fixtures/linux_package.py` | 修改 DEB 摘要副本、替换内置程序并更新摘要的副本、删除桌面入口的副本、注入 `_gpgorigin` 签名成员的副本均被拒绝 |
+
+Linux 正式发行仍要求包签名、受限助手权限与卸载清理声明，当前无签名凭据与原生助手组件，T057、T058、T059 保持未完成。

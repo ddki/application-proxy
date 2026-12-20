@@ -79,6 +79,19 @@ run = "pwsh -NoProfile -NonInteractive -File scripts/package-windows.ps1"
 description = "Verify the existing Windows desktop package without rebuilding"
 run = "pwsh -NoProfile -NonInteractive -File scripts/package-windows.ps1 -VerifyOnly"
 
+[tasks.bundle-linux]
+description = "Build the unsigned Linux deb desktop package"
+run = "sh scripts/package-linux.sh"
+
+[tasks.verify-package-linux]
+description = "Verify the existing Linux desktop package without rebuilding"
+run = "sh scripts/package-linux.sh --verify-only"
+
+[tasks.test-linux-package]
+description = "Build and independently verify the unsigned Linux desktop package"
+depends = ["bundle-linux"]
+run = "python3 -B tests/fixtures/linux_package.py"
+
 [tasks.test-windows-msi]
 description = "Build and independently verify the unsigned desktop package"
 depends = ["bundle"]

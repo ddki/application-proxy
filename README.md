@@ -91,6 +91,9 @@ mise run dev
 | `mise run test-windows-nightly` | 使用 Windows 本机 Playwright Firefox、临时独立配置和回环 HTTP、SOCKS5 代理验证实际请求，需要已安装该浏览器 |
 | `mise run test-windows-desktop` | 在 Windows 上用独立配置构建并运行 WebView2 测试窗口，验证真实扫描多选、保存、关窗取消、确认退出和重启读回。需要 PowerShell 7.3 以上及至少两个可扫描的应用。不会启动选中应用 |
 | `mise run bundle` | 在 Windows 下生成未签名的 `target/windows/application-proxy.exe`、`application-proxy.msi` 和安装包 SHA-256 文件。无需证书。当前仅含桌面配置功能 |
+| `mise run bundle-linux` | 在 Linux 下生成未签名的 `target/linux/application-proxy_<版本>_<架构>.deb` 和安装包 SHA-256 文件，并核对包内容与内置程序。无需证书 |
+| `mise run verify-package-linux` | 独立核对已有的 Linux deb 安装包摘要、版本、依赖、内容与内置程序摘要，不重新构建 |
+| `mise run test-linux-package` | 构建并独立校验 Linux deb 安装包，确认修改摘要、修改内置程序、缺失组件及异常签名成员的测试副本会被拒绝 |
 | `mise run verify-package` | 独立核对 Windows 安装包摘要、版本、内嵌程序和两份文件的未签名状态，不重新构建或安装 |
 | `mise run test-windows-update` | 在打包后验证升级版本、资产来源、摘要与 MSI 产品信息，不执行安装 |
 | `mise run test-windows-msi` | 执行 Windows 打包和验包，确认修改过的 MSI 副本会被拒绝 |

@@ -35,3 +35,18 @@
 | `pnpm run tauri build --no-bundle -- --offline` | 构建 `target/release/application-proxy` 通过 |
 | 发布版窗口交互（AT-SPI + xdotool） | 设置页切换「开机启动」在 `${XDG_CONFIG_HOME}/autostart/dev.application-proxy.desktop` 写入带 `--login` 的条目并移除；切换「后台常驻」创建并移除托盘标记；关于对话框、添加代理、扫描勾选两个桌面启动项、保存两条规则、取消退出与确认退出均通过；重启后规则读回一致 |
 | 后台常驻关窗 | 启用后台常驻后关闭主窗口，窗口隐藏且进程仍在运行；确认未改动宿主真实配置 |
+
+
+## Linux 打包与验包
+
+- [x] 新增 `scripts/package-linux.sh`、`tests/fixtures/linux_package.py` 和 `mise run bundle-linux`、`verify-package-linux`、`test-linux-package`：生成未签名 deb 并独立核对版本、依赖、组件清单与内置程序摘要，拒绝摘要不符、程序被替换、缺失桌面入口和含异常签名成员的测试副本。
+
+本机验证结果：
+
+| 检查 | 实际结果 |
+| --- | --- |
+| `mise run bundle-linux` | 生成 `target/linux/application-proxy_0.1.0_amd64.deb`（未签名）及 `.sha256` |
+| `mise run verify-package-linux` | 通过 |
+| `mise run test-linux-package` | 通过，四类篡改副本均被拒绝 |
+
+未实现 Linux 包签名与受限助手（缺少签名凭据和原生助手组件），仍不能作为正式发行件。
