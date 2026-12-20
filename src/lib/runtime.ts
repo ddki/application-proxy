@@ -5,6 +5,7 @@ interface RuntimeInfo {
   arch: string
   version: string
   updates?: boolean
+  install_supported?: boolean
 }
 
 export type Runtime =

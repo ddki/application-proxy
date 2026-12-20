@@ -361,6 +361,7 @@ pub(crate) struct RuntimeInfo {
     platform: &'static str,
     arch: &'static str,
     updates: bool,
+    install_supported: bool,
 }
 
 #[tauri::command]
@@ -370,6 +371,7 @@ pub(crate) fn runtime_info(app: AppHandle) -> RuntimeInfo {
         platform: proxy_core::platform_name(std::env::consts::OS),
         arch: std::env::consts::ARCH,
         updates: crate::updates::supported(&app),
+        install_supported: crate::updates::install_supported(),
     }
 }
 

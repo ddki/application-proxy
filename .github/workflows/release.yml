@@ -1,4 +1,4 @@
-name: Windows release
+name: Desktop release
 
 on:
   push:
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  build-windows:
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -41,9 +41,66 @@ jobs:
             target/windows/application-proxy.msi
             target/windows/application-proxy.msi.sha256
 
+  build-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Tauri Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libgtk-3-dev libssl-dev libxdo-dev build-essential
+      - name: Validate tag and prepare the build copy
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: pwsh -NoProfile -NonInteractive -File scripts/prepare-release.ps1 -Tag $RELEASE_TAG
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - run: mise run setup
+      - run: mise run check
+      - run: mise run test
+      - run: mise run test-ui
+      - run: mise run test-linux-package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-x64
+          if-no-files-found: error
+          path: |
+            target/linux/*.deb
+            target/linux/*.deb.sha256
+
+  build-macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate tag and prepare the build copy
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: pwsh -NoProfile -NonInteractive -File scripts/prepare-release.ps1 -Tag $RELEASE_TAG
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - run: mise run setup
+      - run: mise run check
+      - run: mise run test
+      - run: mise run test-ui
+      - run: mise run bundle-macos
+      - run: mise run verify-package-macos
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-dmg
+          if-no-files-found: error
+          path: |
+            target/macos/*.dmg
+            target/macos/*.dmg.sha256
+
   publish:
     if: github.event_name == 'push' && github.repository == 'ddki/application-proxy'
-    needs: build
+    needs: [build-windows, build-linux, build-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -51,7 +108,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows-x64
+          path: packages
+          merge-multiple: true
       - name: Verify tag and publish tested assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,7 +118,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cd packages
           test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq '.sha')" = "$GITHUB_SHA"
-          test "$(sha256sum application-proxy.msi | cut -d' ' -f1)" = "$(tr -d '[:space:]' < application-proxy.msi.sha256 | tr A-F a-f)"
+          # Every digest must match its asset and every platform must contribute one package.
+          for digest in *.sha256; do
+            asset="${digest%.sha256}"
+            test -f "$asset"
+            expected=$(tr -d '[:space:]' < "$digest" | tr 'A-F' 'a-f')
+            actual=$(sha256sum "$asset" | cut -d' ' -f1)
+            test "$expected" = "$actual"
+          done
+          test -f application-proxy.exe
+          test -f application-proxy.msi
+          test "$(find . -maxdepth 1 -name '*.deb' | wc -l)" -eq 1
+          test "$(find . -maxdepth 1 -name '*.dmg' | wc -l)" -eq 1
           gh release create "$TAG" --verify-tag --generate-notes --title "Application Proxy $TAG" \
-            application-proxy.exe application-proxy.msi application-proxy.msi.sha256
+            application-proxy.exe application-proxy.msi application-proxy.msi.sha256 \
+            *.deb *.deb.sha256 *.dmg *.dmg.sha256

@@ -69,7 +69,7 @@ function setNotice(title: string, type = "success") {
 export function Workspace({ preview, native, runtime }: { preview: boolean; native?: boolean; runtime?: Runtime }) {
   const appearance = useAppearance()
   const info = runtime?.state === "ready" ? runtime.info : undefined
-  const updates = useUpdates(!!info?.updates, info?.version ?? "")
+  const updates = useUpdates(!!info?.updates, info?.version ?? "", !!info?.install_supported)
   const [settings, setSettings] = useState<SettingsPage>()
   const [command, setCommand] = useState(false)
   const [config, setConfig] = useState<Snapshot | undefined>(

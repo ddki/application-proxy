@@ -32,20 +32,22 @@ Windows 文件选择使用系统 Windows PowerShell 和 Windows Forms，macOS �
 
 ## 发布和更新
 
-Windows x64 桌面版在启动时异步检查 [GitHub 最新稳定版](https://github.com/ddki/application-proxy/releases/latest)。点击右下角刷新图标或设置中的「检查更新」可手动检查。有可用更新时，刷新图标变为下载图标，悬停可查看目标版本。选择「稍后」可继续使用，选择「下载并安装」会重新检查版本，下载并验证 MSI，随后退出并启动 Windows Installer。需要密码的转发会停止，请先保存工作。安装完成后重新打开应用。便携版也会走 MSI 安装，原来的 EXE 不会被替换。旧的、不含更新功能的版本需手动安装一次。
+Windows x64、Linux x64 和 macOS（Apple Silicon 与 Intel）桌面版在启动时异步检查 [GitHub 最新稳定版](https://github.com/ddki/application-proxy/releases/latest)。点击右下角刷新图标或设置中的「检查更新」可手动检查。有可用更新时，刷新图标变为下载图标，悬停可查看目标版本。选择「稍后」可继续使用。
 
-安装包按项目要求不签名。更新程序只接受固定仓库的发布资产，核对 GitHub API 提供的 SHA-256、大小、产品名、UpgradeCode 和版本号。校验失败时不安装，保持当前应用运行。更新依赖 GitHub 仓库权限和 HTTPS，无法独立验证发布者身份。请保护拥有发布权限的账号和版本标签。macOS、Linux 和浏览器预览不执行更新。
+Windows x64 选择「下载并安装」会重新检查版本，下载并验证 MSI，随后退出并启动 Windows Installer。需要密码的转发会停止，请先保存工作。安装完成后重新打开应用。便携版也会走 MSI 安装，原来的 EXE 不会被替换。Linux 和 macOS 不提供自动安装：确认新版本后复制下载地址，在浏览器中下载对应平台的 deb 或 dmg 并手动安装。安装包未签名，请按系统提示完成安装；这些平台不会获取 root 或绕过 Gatekeeper。旧的、不含更新功能的版本需手动安装一次。浏览器预览不执行更新。
+
+安装包按项目要求不签名。更新程序只接受固定仓库的发布资产，核对 GitHub API 提供的 SHA-256、大小、标签格式、非预发布状态及版本递增；Windows 另外核对 MSI 的产品名、UpgradeCode 和版本号。校验失败时不进入安装或提示，保持当前应用运行。更新依赖 GitHub 仓库权限和 HTTPS，无法独立验证发布者身份。请保护拥有发布权限的账号和版本标签。
 
 ### 维护者发布
 
-在 [Windows release 工作流](https://github.com/ddki/application-proxy/actions/workflows/release.yml) 中选择 Run workflow 并填写测试标签可以只构建和验包，结果保存在该次运行的 windows-x64 产物内。正式发布时，在目标提交上创建并推送更高的稳定版本标签。例如首次发布 0.2.0 可使用以下命令。
+在 [Desktop release 工作流](https://github.com/ddki/application-proxy/actions/workflows/release.yml) 中选择 Run workflow 并填写测试标签可以只构建和验包，结果保存在该次运行的各平台产物内（windows-x64、linux-x64、macos-dmg）。正式发布时，在目标提交上创建并推送更高的稳定版本标签。例如发布 0.2.0 可使用以下命令。
 
 ```sh
 git tag v0.2.0
 git push origin v0.2.0
 ```
 
-推送 `vX.Y.Z` 标签后，工作流在构建副本中同步 Cargo、锁文件工作区版本和 package.json。使用官方源及项目固定的工具版本，执行静态检查、测试、未签名构建和 MSI 校验。成功后由独立发布任务使用仓库的 GITHUB_TOKEN 发布 EXE、MSI 和 MSI 摘要，不需要额外的个人令牌。只有发布任务申请 contents: write。普通分支推送不发布，重复标签不会覆盖已有 Release。请勿修改已发布的资产名。
+推送 `vX.Y.Z` 标签后，工作流在 Windows、Linux 和 macOS 各自的 runner 上同步 Cargo、锁文件工作区版本和 package.json，使用官方源及项目固定的工具版本，执行静态检查、测试、未签名构建和各自平台的验包。Windows 产出 EXE、MSI 与 MSI 摘要，Linux 产出 deb 与摘要，macOS 产出 dmg 与摘要。任一平台构建或验包失败都不会发布。成功后由独立发布任务使用仓库的 GITHUB_TOKEN 把全部产物发布到同一个 Release，不需要额外的个人令牌。只有发布任务申请 contents: write。普通分支推送不发布，重复标签不会覆盖已有 Release。请勿修改已发布的资产名。macOS dmg 与 Linux deb 未签名，且不打包任何系统级网络驱动或常驻服务。
 
 ## 支持范围和恢复
 
