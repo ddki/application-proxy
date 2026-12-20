@@ -133,6 +133,10 @@ run = "python -B native/cgroup_lab.py"
 description = "Verify user isolation for two instances of the same program inside the offline cgroup fixture"
 run = "python -B native/cgroup_lab.py --users"
 
+[tasks.clean]
+description = "Remove Rust build artifacts"
+run = "cargo clean"
+
 [tasks.build]
 description = "Build the release executable without packaging"
 run = "pnpm run tauri build --no-bundle"
