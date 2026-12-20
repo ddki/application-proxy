@@ -24,5 +24,10 @@ Thumbs.db
 /.idea/
 /.vscode/
 /.codex/
+/.codebuddy/
+/.minimax/
 /.agents/*
 !/.agents/skills/
+/.agents/skills/migrate-radix-to-base/
+/.agents/skills/shadcn/
+/skills-lock.json
