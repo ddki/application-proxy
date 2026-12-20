@@ -40,7 +40,8 @@ def install(work, volume):
         cp /input/* .
         mise trust
         mise exec -- python -c 'import subprocess as sp, tomllib
-for name, version in tomllib.load(open("mise.toml","rb"))["tools"].items():
+for name, spec in tomllib.load(open("mise.toml","rb"))["tools"].items():
+    version = spec["version"] if isinstance(spec, dict) else spec
     exe = "rustc" if name == "rust" else name
     value = sp.check_output([exe, "--version"], text=True).strip()
     print(name, value, flush=True)

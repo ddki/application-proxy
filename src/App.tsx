@@ -125,7 +125,7 @@ export function App() {
         <div className="flex h-dvh flex-col">
           {runtime.state !== "preview" && <ExitControl ready={runtime.state === "ready"} />}
           {runtime.state === "ready" || runtime.state === "preview" ?
-            <Workspace runtime={runtime} preview={runtime.state === "preview"} windows={runtime.state === "ready" && runtime.info.platform === "Windows"} /> :
+            <Workspace runtime={runtime} preview={runtime.state === "preview"} native={runtime.state === "ready" && (runtime.info.platform === "Windows" || runtime.info.platform === "Linux")} /> :
             <main className="m-auto grid justify-items-center gap-4 p-8">
               <p role="status">{runtime.state === "error" ? "无法连接桌面端，请重试。" : "正在读取本机运行信息…"}</p>
               {runtime.state === "error" && <Button onClick={() => setRuntime({ state: "loading" })}>

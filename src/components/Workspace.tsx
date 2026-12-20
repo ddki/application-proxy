@@ -66,7 +66,7 @@ function setNotice(title: string, type = "success") {
   toast.add({ title, type })
 }
 
-export function Workspace({ preview, windows, runtime }: { preview: boolean; windows?: boolean; runtime?: Runtime }) {
+export function Workspace({ preview, native, runtime }: { preview: boolean; native?: boolean; runtime?: Runtime }) {
   const appearance = useAppearance()
   const info = runtime?.state === "ready" ? runtime.info : undefined
   const updates = useUpdates(!!info?.updates, info?.version ?? "")
@@ -100,11 +100,11 @@ export function Workspace({ preview, windows, runtime }: { preview: boolean; win
     window.addEventListener("keydown", shortcut)
     return () => window.removeEventListener("keydown", shortcut)
   }, [])
-  // Warm the Windows list while the proxy is being configured.
+  // Warm the desktop list while the proxy is being configured.
   const ready = !!config
   useEffect(() => {
-    if (windows && ready && !preview) void scanApplications()
-  }, [windows, ready, preview])
+    if (native && ready && !preview) void scanApplications()
+  }, [native, ready, preview])
   const locked = !!config?.protectionLost?.cleanupPending
   useEffect(() => {
     if (!locked) return
@@ -403,7 +403,7 @@ export function Workspace({ preview, windows, runtime }: { preview: boolean; win
               {pending.prompt.mayRestore && <p className="text-destructive">恢复原路径可能直接联网。</p>}
             </div>}
             <div hidden={!!pending} className="min-w-0">
-              {editor?.type === "proxy" && <ProxyForm proxy={editor.proxy} onSubmit={submit} canLogin={!preview} windows={windows}
+              {editor?.type === "proxy" && <ProxyForm proxy={editor.proxy} onSubmit={submit} canLogin={!preview} native={native}
                 credential={editor.credential} vaultAvailable={config.vaultAvailable} passwordRef={passwordRef} />}
               {editor?.type === "shortcut" && <ApplicationPicker selected={editor.selections} rules={config.shortcuts ?? []}
                 disabled={busy || preview} preview={preview} onPick={chooseFiles}

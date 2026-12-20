@@ -16,7 +16,7 @@ pub fn window_event(window: &Window, event: &WindowEvent) {
     }
     if let WindowEvent::CloseRequested { api, .. } = event {
         api.prevent_close();
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if crate::desktop_options::hide_on_close(window) {
             return;
         }
@@ -763,9 +763,9 @@ pub(crate) enum DesktopOption {
 
 #[tauri::command]
 pub(crate) fn desktop_options(_app: AppHandle) -> Result<DesktopOptions, &'static str> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     return Ok(crate::desktop_options::read(&_app));
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     Err("unsupported")
 }
 
@@ -775,12 +775,12 @@ pub(crate) fn set_desktop_option(
     key: DesktopOption,
     enabled: bool,
 ) -> Result<DesktopOptions, &'static str> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         crate::desktop_options::set(&app, key, enabled)?;
         Ok(crate::desktop_options::read(&app))
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (app, key, enabled);
         Err("unsupported")

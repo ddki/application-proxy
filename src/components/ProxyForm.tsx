@@ -10,14 +10,14 @@ import type { CredentialStatus, Edit, ProxyConfig } from "@/lib/proxy"
 interface Props {
   proxy?: ProxyConfig
   canLogin?: boolean
-  windows?: boolean
+  native?: boolean
   credential?: CredentialStatus
   vaultAvailable?: boolean
   passwordRef?: RefObject<HTMLInputElement | null>
   onSubmit: (edit: Edit) => void
 }
 
-export function ProxyForm({ proxy, onSubmit, canLogin, windows, credential, vaultAvailable, passwordRef }: Props) {
+export function ProxyForm({ proxy, onSubmit, canLogin, native, credential, vaultAvailable, passwordRef }: Props) {
   const [kind, setKind] = useState(proxy?.kind ?? "http")
   const [login, setLogin] = useState(proxy?.auth.mode === "password")
   const [message, setMessage] = useState("")
@@ -109,7 +109,7 @@ export function ProxyForm({ proxy, onSubmit, canLogin, windows, credential, vaul
             onCheckedChange={setRemember} />在本机安全记住密码
         </Label> : <p className="text-xs text-muted-foreground">本机凭据库不可用，密码仅在本次运行中使用。</p>}
         <p className="text-xs leading-5 text-muted-foreground">
-          {windows ? "启动时通过临时本机端口转发，使用期间请保持本工具运行。HTTP 代理需支持 CONNECT。" : "当前平台未开放带密码的代理启动。"}
+          {native ? "启动时通过临时本机端口转发，使用期间请保持本工具运行。HTTP 代理需支持 CONNECT。" : "当前平台未开放带密码的代理启动。"}
         </p>
         <p className="text-xs leading-5 text-muted-foreground">
           {kind === "http" ? "HTTP Basic" : "SOCKS5 账号密码认证"}本身不加密密码。请仅使用可信且有传输保护的代理。

@@ -18,12 +18,12 @@ import { requestExit } from "@/lib/proxy"
 
 export type SettingsPage = "general" | "appearance" | "about"
 
-function StartupOptions() {
+export function StartupOptions() {
   const [options, setOptions] = useState<DesktopOptions>()
   const [error, setError] = useState("")
   const [saving, setSaving] = useState(false)
   useEffect(() => {
-    readOptions().then(setOptions, () => setError("无法读取 Windows 启动设置。"))
+    readOptions().then(setOptions, () => setError("无法读取启动设置。"))
   }, [])
   async function change(key: keyof DesktopOptions, enabled: boolean) {
     setSaving(true)
@@ -38,7 +38,7 @@ function StartupOptions() {
   }
   return <div className="preference-group">
     {([
-      ["startup", "开机启动", "登录 Windows 时自动打开本程序。", CirclePower],
+      ["startup", "开机启动", "登录系统时自动打开本程序。", CirclePower],
       ["background", "后台常驻", "关闭窗口时缩到系统托盘，点击托盘图标恢复。", Shrink],
     ] as const).map(([key, label, hint, Icon]) => (
       <Field key={key} orientation="horizontal" className="items-center p-4">
@@ -53,6 +53,10 @@ function StartupOptions() {
     ))}
     {error && <p role="alert" className="p-3 text-sm text-destructive">{error}</p>}
   </div>
+}
+
+export function startupSettingsFor(platform?: string) {
+  return platform === "Windows" || platform === "Linux"
 }
 
 export function Preferences({ page, runtime, appearance, close, update }: {
@@ -77,8 +81,8 @@ export function Preferences({ page, runtime, appearance, close, update }: {
           <TabsTrigger value="about"><Info />关于</TabsTrigger>
         </TabsList>
         <TabsContent value="general" className="space-y-4">
-          {info?.platform === "Windows" ? <StartupOptions /> :
-            <p className="text-sm text-muted-foreground">开机启动与系统托盘仅在 Windows 桌面版提供。</p>}
+          {startupSettingsFor(info?.platform) ? <StartupOptions /> :
+            <p className="text-sm text-muted-foreground">开机启动与系统托盘仅在 Windows 和 Linux 桌面版提供。</p>}
           <div className="preference-group">
             <Item>
               <ItemContent>

@@ -116,6 +116,18 @@ def exercise(folder):
         subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Application Proxy$",
                         "windowfocus", "--sync"], check=True)
         click(app, "设置")
+        autostart = folder / "config/autostart/dev.application-proxy.desktop"
+        tray_marker = folder / "config/dev.application-proxy.desktop/close-to-tray"
+        click(app, "开机启动", ("switch", "toggle button", "check box"))
+        wait(app, "autostart entry", lambda: autostart.is_file(), 8)
+        entry = autostart.read_text()
+        assert "--login" in entry and 'Exec="/' in entry
+        click(app, "开机启动", ("switch", "toggle button", "check box"))
+        wait(app, "autostart removal", lambda: not autostart.exists(), 8)
+        click(app, "后台常驻", ("switch", "toggle button", "check box"))
+        wait(app, "tray marker", lambda: tray_marker.is_file(), 8)
+        click(app, "后台常驻", ("switch", "toggle button", "check box"))
+        wait(app, "tray removal", lambda: not tray_marker.exists(), 8)
         click(app, "关于", "page tab")
         find(app, "复制 GitHub 地址", "push button")
         subprocess.run(["xdotool", "key", "Escape"], check=True)

@@ -213,3 +213,15 @@ test("Store applications are searchable, but system activation is only selectabl
   assert.match(rules, /仅快速启动/)
   assert.equal((rules.match(/aria-disabled="true"/g) ?? []).length, 1)
 })
+
+test("Linux desktop offers credentialed launch and startup or tray settings", async () => {
+  const { StartupOptions, startupSettingsFor } = await vite.ssrLoadModule("/src/components/Preferences.tsx")
+  const protectedProxy = { ...proxy, auth: { mode: "password", username: "fixture" } }
+  assert.match(renderToStaticMarkup(createElement(ProxyForm, { proxy: protectedProxy, canLogin: true, native: true })), /临时本机端口转发/)
+  assert.match(renderToStaticMarkup(createElement(ProxyForm, { proxy: protectedProxy, canLogin: true })), /未开放带密码的代理启动/)
+  assert.equal(startupSettingsFor("Linux"), true)
+  assert.equal(startupSettingsFor("Windows"), true)
+  assert.equal(startupSettingsFor("macOS"), false)
+  const options = renderToStaticMarkup(createElement(StartupOptions))
+  for (const label of ["开机启动", "后台常驻", "登录系统时自动打开本程序"]) assert.ok(options.includes(label), label)
+})

@@ -1,6 +1,6 @@
 mod applications;
 mod commands;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod desktop_options;
 pub mod dns;
 pub mod forward;
@@ -23,7 +23,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(session::Desktop::default())
         .setup(|_app| {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             desktop_options::setup(_app.handle());
             Ok(())
         })

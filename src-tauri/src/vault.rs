@@ -167,7 +167,7 @@ impl Vault {
         !self.cleanup.is_empty()
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn launch_password(&self, proxy: &Proxy) -> Option<Password> {
         let entry = self.entries.get(&proxy.id)?;
         entry

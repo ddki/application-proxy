@@ -49,7 +49,7 @@ pub struct Plan {
     app: Application,
     proxy: Option<Proxy>,
     restore: bool,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     password: Option<crate::vault::Password>,
 }
 
@@ -57,7 +57,7 @@ struct Prepared {
     command: Command,
     mode: LaunchMode,
     lock: Option<File>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     bridge: Option<bridge::Bridge>,
 }
 
@@ -75,14 +75,14 @@ impl Plan {
                     return Err(Problem::CredentialRequired);
                 }
                 // Never embed the password in process arguments, environment or user.js.
-                #[cfg(not(windows))]
+                #[cfg(not(any(windows, target_os = "linux")))]
                 return Err(Problem::LoginUnsupported);
             }
         }
         Ok(Self {
             app: app.clone(),
             proxy: proxy.cloned(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             password: proxy.and_then(|p| vault.launch_password(p)),
             restore,
         })
@@ -99,15 +99,15 @@ impl Plan {
             mut command,
             mode,
             lock,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             bridge,
         } = self.prepare(data)?;
         let mut child = command.spawn().map_err(|_| Problem::LaunchFailed)?;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let serving = bridge.map(|server| server.serve(child.id()));
         std::thread::spawn(move || {
             let _ = child.wait();
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             drop(serving);
             drop(lock);
         });
@@ -127,15 +127,15 @@ impl Plan {
             command: program(path),
             mode,
             lock: None,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             bridge: None,
         };
         let Some(p) = &self.proxy else {
             return Ok(plain(LaunchMode::Direct));
         };
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let secret = self.password.as_ref().map(|s| s.expose());
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         let secret = None;
         if !reachable(p, secret) {
             return if self.restore {
@@ -161,19 +161,19 @@ impl Plan {
                 | "microsoft-edge"
                 | "brave-browser"
         );
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let bridge = self
             .password
             .map(|password| bridge::Bridge::bind(p.clone(), password))
             .transpose()?;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let route = bridge.as_ref().map(|b| &b.local).unwrap_or(p);
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         let route = p;
         if !firefox && !chromium {
             let mut launch = plain(LaunchMode::Environment);
             let url = endpoint(route, true);
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             {
                 launch.bridge = bridge;
             }
@@ -224,7 +224,7 @@ impl Plan {
             command,
             mode,
             lock: Some(lock),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             bridge,
         })
     }
@@ -342,7 +342,7 @@ fn firefox_prefs(dir: &Path, p: &Proxy, private: bool) -> Result<(), Problem> {
         .map_err(|_| Problem::StorageFailed)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod bridge;
 #[cfg(test)]
 mod tests;

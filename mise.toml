@@ -19,7 +19,7 @@ UV_DEFAULT_INDEX = "https://pypi.tuna.tsinghua.edu.cn/simple/"
 node = "22.23.1"
 pnpm = "12.29.0"
 python = "3.12.13"
-rust = "1.100.1"
+rust = { version = "1.100.1", components = ["rustfmt", "clippy"] }
 
 [tasks.setup]
 description = "Install locked frontend dependencies"

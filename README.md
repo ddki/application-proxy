@@ -10,11 +10,11 @@
 
 - 用 Ctrl+K 或 ⌘K 打开命令面板，按名称、程序路径或代理搜索已保存的应用。用方向键选择，回车启动，Esc 关闭。也可直接搜索「添加规则」「外观与主题」「检查更新」等操作。
 - 点击右上角齿轮或按 Ctrl+, 或 ⌘, 进入设置。在「外观」可选 8 套主题，支持跟随系统、浅色或深色，选择保存在本机。「关于」显示项目地址、作者与开源协议。右下角的版本徽标可直接打开「关于」。
-- Windows「通用」提供两个独立开关，默认关闭。「开机启动」仅在当前用户登录时启动本程序。移动便携版或卸载前，请先关闭此选项。「后台常驻」启用后关闭窗口会隐藏到托盘，单击图标恢复，右击可退出。两者都开启时，登录后直接进入托盘。
+- Windows 和 Linux「通用」提供两个独立开关，默认关闭。「开机启动」仅在当前用户登录时启动本程序。Linux 在当前用户的 `${XDG_CONFIG_HOME:-~/.config}/autostart` 下写入本应用的 `.desktop` 条目，内容被其他来源改动时显示为不可用。移动便携版或卸载前，请先关闭此选项。「后台常驻」启用后关闭窗口会隐藏到托盘，单击图标恢复，右击可退出。Linux 使用 StatusNotifierItem 托盘菜单显示主窗口和退出。两者都开启时，登录后直接进入托盘。
 
 ### 启动范围
 
-- Firefox 和 Nightly 私密浏览使用独立配置。Windows 选择 `private_browsing.exe` 时，工具会启动同目录的 `firefox.exe` 并启用隐私模式。Chrome、Edge、Brave 和 Chromium 使用独立用户目录及代理参数。Windows 上这些配置位于 `%LOCALAPPDATA%\dev.application-proxy.desktop\launch-profiles`。同一路径和代理配置会复用独立目录。
+- Firefox 和 Nightly 私密浏览使用独立配置。Windows 选择 `private_browsing.exe` 时，工具会启动同目录的 `firefox.exe` 并启用隐私模式。Chrome、Edge、Brave 和 Chromium 使用独立用户目录及代理参数。Windows 上这些配置位于 `%LOCALAPPDATA%\dev.application-proxy.desktop\launch-profiles`，Linux 位于 `${XDG_DATA_HOME:-~/.local/share}/dev.application-proxy.desktop/launch-profiles`。同一路径和代理配置会复用独立目录。
 - 其他程序只收到本次启动的 HTTP_PROXY、HTTPS_PROXY、ALL_PROXY 及小写变量。忽略环境变量或复用现有进程的应用可能直接联网。该模式不保证全部 TCP、UDP 或 DNS 流量都走代理。
 - 启动前检查 HTTP 端口能否连接，或检查 SOCKS5 协商与认证。检查失败时，每条规则可选「取消启动」或「常规启动」。常规启动可能直连。启动后网络故障由目标程序处理。退出本工具不会强制关闭目标程序，需彻底退出目标程序后再从外部打开，以免复用已有进程。
 
@@ -28,7 +28,7 @@ Windows 的「添加规则」支持程序图标和「扫描目录」。搜索框
 
 首次启动会在后台读取应用列表，之后在内存中复用。Windows 将目录设置保存在 `%APPDATA%\dev.application-proxy.desktop\scan-folders.json`，程序名称、路径和图标缓存在 `%LOCALAPPDATA%\dev.application-proxy.desktop\applications-v2.json`，有效期为 24 小时。安装新应用后可点击搜索框右侧的刷新按钮。退出后可删除缓存文件，下次运行会重建。规则页支持按应用、程序路径、代理名称和地址搜索。
 
-Windows 文件选择使用系统 Windows PowerShell 和 Windows Forms，macOS 使用系统选择面板，Linux 使用 Zenity。应用列表来自 Windows 开始菜单和 App Paths、macOS 应用目录或 Linux 桌面启动项。扫描不会启动这些应用。默认关闭窗口时需要确认，也可在设置中选择「退出应用」。Windows 和 Linux 还可按 Ctrl+Q。启用账号密码后，默认只保留本次密码，可选择在系统凭据库记住。Windows 的认证启动会在回环地址临时开放 SOCKS5 端口，由系统核对连接属于此次启动的进程或其子进程，再与上游进行 SOCKS5 认证或 HTTP CONNECT Basic 认证。HTTP 登录在首次隧道请求时完成。需要认证时请保持本工具运行，目标主进程或本工具退出后转发停止。其他平台尚未提供认证启动。浏览器预览不读写本机配置。详见[验证记录](specs/002-per-app-proxy/validation.md)。
+Windows 文件选择使用系统 Windows PowerShell 和 Windows Forms，macOS 使用系统选择面板，Linux 使用 Zenity。应用列表来自 Windows 开始菜单和 App Paths、macOS 应用目录或 Linux 桌面启动项。扫描不会启动这些应用。默认关闭窗口时需要确认，也可在设置中选择「退出应用」。Windows 和 Linux 还可按 Ctrl+Q。启用账号密码后，默认只保留本次密码，可选择在系统凭据库记住。Windows 和 Linux 的认证启动会在回环地址临时开放 SOCKS5 端口，核对连接属于此次启动的进程或其子进程后，再与上游进行 SOCKS5 认证或 HTTP CONNECT Basic 认证。Windows 通过系统 TCP 连接表与进程树核对，Linux 读取 `/proc/net/tcp`、进程树和 `/proc/<pid>/fd` 中的套接字归属。HTTP 登录在首次隧道请求时完成。需要认证时请保持本工具运行，目标主进程或本工具退出后转发停止。macOS 尚未提供认证启动。浏览器预览不读写本机配置。详见[验证记录](specs/002-per-app-proxy/validation.md)。
 
 ## 发布和更新
 
@@ -55,7 +55,7 @@ git push origin v0.2.0
 | --- | --- | --- |
 | Windows | 程序扫描、桌面操作、Nightly 启动和未签名构建 | 受限网络组件、必要驱动可正常加载、逐应用 DNS 归属、授权与清理验证 |
 | macOS | 尚未在实机验证 | 宿主与 Network Extension 同团队签名、相应授权、系统批准、公证及非托管设备验证 |
-| Linux | 容器内桌面构建、扫描多选与重启、系统解析对照和临时 cgroup 链接 | 目标桌面、cgroup v2、受限助手权限、实际解析服务及发行包签名验证 |
+| Linux | 本机 Deepin 桌面构建、窗口设置与扫描多选保存、后台常驻关窗、回环认证转发与核心测试，另有容器内桌面与系统解析对照实验 | 目标发行版实机验证、cgroup v2、受限助手权限、实际解析服务及发行包签名验证 |
 
 请勿依赖当前版本隔离流量。配置文件中含程序位置、代理地址和可选账号，备份时请妥善保管。浏览器预览不扫描、不保存、不启用规则。
 
@@ -117,7 +117,7 @@ mise run dev
 
 ```sh
 podman pull docker.io/library/rust:1.100.1-slim-bookworm
-podman pull docker.io/library/python:3.12-slim-bookworm
+podman pull docker.io/library/python:3.12.13-slim-bookworm
 mise run test-linux
 ```
 

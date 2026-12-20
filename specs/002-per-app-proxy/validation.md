@@ -562,3 +562,38 @@ Windows 的 `mise run check`、`mise run test`（81 项通过，5 项默认跳�
 - Windows 上 `mise run check`、`test`（81 项通过、6 项默认跳过）、`test-ui`（12 项通过）和 `test-browser` 通过。两档浏览器窗口验证搜索快捷键、清空、按指定代理添加规则、故障策略、代理协议选择、凭据确认、批量选择、保护失效及退出。浏览器带窗口边框时最小实际内容区为 518 × 266，已额外检查状态栏、保存按钮和横向溢出。以模拟规则核对 960 × 640、540 × 420 及深浅主题截图。
 - `mise run test-windows-desktop` 在独立 WebView2 配置中通过扫描、多选、保存、取消关闭、退出、重启、缓存和无监听检查。没有对真实应用启用流量接管。
 - `mise run test-windows-msi` 和 `mise run verify-package` 通过。未签名 EXE 的 SHA-256 为 `CC5F44C0F37097ACA3060B3CDC48273B8A557E1FE437C65170616ED75DAD5D40`，未签名 MSI 为 `C6F23F46BABF171250436DBDF784043E2B84FC94DA180B2AC9D24168FD4F63C4`。修改过的测试副本被拒绝。未进行安装、卸载、macOS 或 Linux 复验，未完成 SC-001 和 SC-005 的实际用户验收。
+
+## 2026-12-20 · Linux 平台适配
+
+在 Debian Bookworm 的 Podman 镜像中补齐 Linux 桌面能力，工具为 Rust 1.100.1、Node.js 22.23.1、pnpm 12.29.0、Python 3.12.13、WebKitGTK 2.50.6，配合 Xvfb 与 AT-SPI。桌面镜像中的 Python 固定为项目版本 `python:3.12.13-slim-bookworm`，避免标签漂移导致版本检查失败。没有改动宿主网络、系统代理或桌面配置。
+
+- `launcher::bridge` 在 Linux 与 Windows 共用临时回环 SOCKS5 转发。Linux 读取 `/proc/net/tcp`、`/proc/<pid>/stat` 父子链和 `/proc/<pid>/fd` 中的套接字链接，只接受本次启动进程及其后代的连接；归属核对不通过时拒绝上游握手。新增回环测试覆盖本进程连接、无关根进程、错误端口和 SOCKS5 账号密码转发。
+- `desktop_options` 在 Linux 使用当前用户的 XDG autostart 条目（`${XDG_CONFIG_HOME:-~/.config}/autostart/<identifier>.desktop`，标识已以 `.desktop` 结尾时不重复追加），只管理本应用条目，内容不一致时报告不可用而不覆盖；托盘复用锁文件内的 `tray-icon` 与 `libappindicator` 特性，菜单提供显示主窗口和退出。单元测试覆盖创建、查询、删除和拒绝覆盖其他来源条目。
+- 前端将本机扫描预热、密码启动提示和「通用」设置开放到 Linux，macOS 保持明确的不支持说明。组件测试与浏览器测试更新并通过。
+
+| 检查 | 结果 |
+| --- | --- |
+| `mise run test-linux` | 62 项可移植 Rust 测试通过，5 项默认跳过；30 秒退出计时、扫描、双栈 TCP/UDP 与 60 次未接管系统解析基线通过 |
+| `mise run test-linux-desktop` | 类型、格式和 Clippy 通过；67 项 Rust 测试通过，5 项默认跳过；14 项界面测试通过；开发窗口打开设置切换开机启动写入并移除 autostart 条目、切换后台常驻创建并移除托盘标记，随后扫描多选保存与退出通过；发布版重启读回配置一致；两份锁文件未变化 |
+| 浏览器界面 | 960×640 与 540×420 均通过 |
+
+以上验证限于容器内虚拟桌面与回环测试，未在真实发行版桌面验证托盘图标显示、登录自启动实际触发、真实代理出口或带密码启动的目标应用联网；未在 macOS 或 Windows 实机复验本次改动。
+
+
+## 2026-12-20 · Linux 本机实机复验
+
+在宿主 Deepin Linux（内核 `6.6.159-amd64-desktop-hwe`，x86_64）安装 `libgtk-3-dev`、`libwebkit2gtk-4.1-dev`、`libsoup-3.0-dev`、`libjavascriptcoregtk-4.1-dev`、`libayatana-appindicator3-dev`、`libssl-dev`、`librsvg2-dev`、`libxdo-dev`、`zenity`、`dbus-x11`、`gnome-keyring`、`python3-pyatspi`、`at-spi2-core` 后直接在真实桌面编译与验证，不经过容器、Xvfb 或源码裁剪。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo test --workspace --locked --offline` | 67 项通过，5 项默认忽略；覆盖 Linux `/proc` 连接归属、回环 SOCKS5 认证转发、XDG 自启动条目、会话与退出回读 |
+| `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` | 通过 |
+| `pnpm run check`、`pnpm exec node --test tests/config-ui.test.mjs` | 类型检查通过，14 项界面测试通过 |
+| `pnpm exec node tests/applications.browser.mjs`（Playwright Chromium） | 960×640、540×420 均通过 |
+| `python3 -B tests/fixtures/baseline.py` | IPv4 与 IPv6 回环各 6 次 TCP、6 次 UDP 通过 |
+| `pnpm run tauri build --no-bundle -- --offline` | 构建 `target/release/application-proxy` 通过 |
+| 本机发布版窗口交互 | 隔离 XDG 目录中真实验证「开机启动」写入并在 `${XDG_CONFIG_HOME}/autostart/dev.application-proxy.desktop` 生成 `Exec="…" --login` 条目、关闭后移除；「后台常驻」创建并移除 `close-to-tray` 标记，启用后关闭主窗口窗口隐藏且进程继续运行；添加代理、扫描并勾选两个临时桌面启动项、一次保存两条规则，取消与确认退出通过，重启读回配置一致 |
+| 退出后检查 | 无残留测试进程，未改动宿主的真实应用配置、系统代理或网络设置 |
+
+本机运行中 WebKitGTK/AT-SPI 出现 `dbind-WARNING` 与 `GLib-GObject-CRITICAL` 提示，属宿主桌面无障碍/portal 环境输出，不影响窗口交互结果。未在 macOS 或 Windows 实机复验本次 Linux 适配；真实带密码代理的目标应用联网出口仍需使用实际代理服务验证。

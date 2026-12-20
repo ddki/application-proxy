@@ -70,7 +70,7 @@ fn shortcuts_require_native_selection_and_survive_config_edits() {
     assert!(session.launch_plan(3, key).is_err());
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn desktop_credentials_and_cached_selections_work_without_an_adapter() {
     use crate::{

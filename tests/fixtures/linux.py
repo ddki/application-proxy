@@ -10,8 +10,15 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "registry"
-RUST = "docker.io/library/rust:" + tomllib.loads((ROOT / "mise.toml").read_text("utf8"))["tools"]["rust"] + "-slim-bookworm"
-PYTHON = "docker.io/library/python:3.12-slim-bookworm"
+
+
+def tool_version(name):
+    tool = tomllib.loads((ROOT / "mise.toml").read_text("utf8"))["tools"][name]
+    return tool["version"] if isinstance(tool, dict) else tool
+
+
+RUST = "docker.io/library/rust:" + tool_version("rust") + "-slim-bookworm"
+PYTHON = "docker.io/library/python:" + tool_version("python") + "-slim-bookworm"
 
 
 def run(work, image, command, mounts=(), network="none"):
