@@ -67,8 +67,12 @@ hdiutil verify "$package" >/dev/null 2>&1 || { echo "invalid dmg image" >&2; exi
 stage=$(mktemp -d "${TMPDIR:-/tmp}/application-proxy-dmg.XXXXXX")
 mount="$stage/mount"
 cleanup() {
-    if mount | grep -Fq " $mount "; then hdiutil detach "$mount" >/dev/null 2>&1 || true; fi
-    rm -rf "$stage"
+    # The mounted volume is read-only and diskimages can linger briefly; detach
+    # it before removing the stage. Never let cleanup override the task result.
+    if mount | grep -Fq " $mount "; then
+        hdiutil detach "$mount" -force >/dev/null 2>&1 || true
+    fi
+    rm -rf "$stage" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 mkdir -p "$mount"
