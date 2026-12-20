@@ -88,8 +88,10 @@ jobs:
       - run: mise run check
       - run: mise run test
       - run: mise run test-ui
+      # bundle-macos already verifies the dmg (digest, image, version, payload,
+      # unsigned state). Re-running verify-only would mount the image a second
+      # time on the same runner and risk a stale diskimages-helper mount.
       - run: mise run bundle-macos
-      - run: mise run verify-package-macos
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-dmg
