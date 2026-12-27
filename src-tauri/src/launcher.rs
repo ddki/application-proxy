@@ -20,6 +20,16 @@ use std::{
 pub struct Shortcut {
     pub app: Application,
     pub label: Option<String>,
+    #[serde(default, rename = "ruleId", skip_serializing_if = "Option::is_none")]
+    pub rule_id: Option<String>,
+}
+
+impl Shortcut {
+    pub fn key(&self) -> String {
+        self.rule_id
+            .clone()
+            .unwrap_or_else(|| self.app.app_key.clone())
+    }
 }
 
 #[derive(Deserialize)]

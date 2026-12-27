@@ -353,6 +353,7 @@ impl Lab {
                         } else {
                             Policy::Restore
                         },
+                        selected: true,
                     })
                     .unwrap();
             }

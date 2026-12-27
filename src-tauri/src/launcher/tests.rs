@@ -539,3 +539,155 @@ fn windows_store_desktop_plan() {
         Err(Problem::ProxyUnavailable)
     ));
 }
+
+#[test]
+fn launch_plan_uses_the_selected_entry_for_rule_and_shortcut_launches() {
+    let tmp = Temp::new("launch-selected");
+    let mut session = Session::open(&tmp.0).unwrap();
+    let item = session
+        .select(&[std::env::current_exe().unwrap()])
+        .unwrap()
+        .remove(0);
+    let key = item.app.app_key.clone();
+    let config = session
+        .apply(
+            0,
+            crate::session::Change::Proxy {
+                id: None,
+                name: "Office".into(),
+                kind: Kind::Http,
+                host: "localhost".into(),
+                port: 8080,
+                auth: Auth::None,
+            },
+            None,
+        )
+        .unwrap();
+    let p1 = config.proxies[0].id.clone();
+    let config = session
+        .apply(
+            1,
+            crate::session::Change::Rule {
+                id: None,
+                selection_ids: vec![item.selection_id.clone()],
+                proxy_id: p1.clone(),
+                on_failure: proxy_core::model::Policy::Block,
+            },
+            None,
+        )
+        .unwrap();
+    let r1 = config.rules[0].id.clone();
+    let config = session
+        .apply(
+            2,
+            crate::session::Change::Proxy {
+                id: None,
+                name: "Backup".into(),
+                kind: Kind::Socks5,
+                host: "localhost".into(),
+                port: 9090,
+                auth: Auth::None,
+            },
+            None,
+        )
+        .unwrap();
+    let p2 = config
+        .proxies
+        .iter()
+        .find(|p| p.id != p1)
+        .unwrap()
+        .id
+        .clone();
+    let config = session
+        .apply(
+            3,
+            crate::session::Change::AddEntry {
+                app_key: key.clone(),
+                proxy_id: p2.clone(),
+                on_failure: proxy_core::model::Policy::Block,
+            },
+            None,
+        )
+        .unwrap();
+    let r2 = config
+        .rules
+        .iter()
+        .find(|r| r.proxy_id == p2)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        session
+            .launch_plan(config.revision, &key)
+            .unwrap()
+            .proxy
+            .as_ref()
+            .unwrap()
+            .id,
+        p1
+    );
+    let next = session
+        .apply(
+            config.revision,
+            crate::session::Change::SelectRule { id: r2.clone() },
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        session
+            .launch_plan(next.revision, &key)
+            .unwrap()
+            .proxy
+            .as_ref()
+            .unwrap()
+            .id,
+        p2
+    );
+    assert_eq!(
+        session
+            .launch_plan_for(next.revision, &key, Some(&r1))
+            .unwrap()
+            .proxy
+            .as_ref()
+            .unwrap()
+            .id,
+        p1
+    );
+    assert!(matches!(
+        session.launch_plan_for(next.revision, &key, Some("missing")),
+        Err(Problem::InvalidInput {
+            field: proxy_core::model::Error::MissingRule
+        })
+    ));
+    session
+        .update_shortcuts(
+            next.revision,
+            ShortcutEdit::Pin {
+                rule_id: r1.clone(),
+            },
+        )
+        .unwrap();
+    let revision = session.config().revision;
+    assert_eq!(
+        session
+            .launch_plan(revision, &key)
+            .unwrap()
+            .proxy
+            .as_ref()
+            .unwrap()
+            .id,
+        p2
+    );
+    let pinned = serde_json::to_value(session.snapshot()).unwrap();
+    assert_eq!(
+        pinned["shortcuts"][0]["app"]["appKey"],
+        serde_json::json!(key)
+    );
+    assert_eq!(pinned["shortcuts"][0]["ruleId"], serde_json::json!(r1));
+    let revision = session.config().revision;
+    session
+        .update_shortcuts(revision, ShortcutEdit::Remove { key: r1.clone() })
+        .unwrap();
+    let shortcuts = serde_json::to_value(session.snapshot()).unwrap()["shortcuts"].clone();
+    assert_eq!(shortcuts, serde_json::json!([]));
+}

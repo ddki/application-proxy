@@ -75,10 +75,24 @@ impl Impact {
         }
         for rule in before.rules.iter().chain(&after.rules) {
             let id = rule.id.as_str();
-            if changed.contains(rule.proxy_id.as_str())
-                || was_active.contains(&id) != now_active.contains(&id)
-                || old_rules.get(id) != new_rules.get(id)
-            {
+            let old = old_rules.get(id).copied();
+            let new = new_rules.get(id).copied();
+            let proxy_changed = old
+                .or(new)
+                .is_some_and(|r| changed.contains(r.proxy_id.as_str()));
+            let active_changed = was_active.contains(&id) != now_active.contains(&id);
+            let content_changed = match (old, new) {
+                (Some(a), Some(b)) => {
+                    a.app != b.app || a.proxy_id != b.proxy_id || a.on_failure != b.on_failure
+                }
+                (Some(_), None) | (None, Some(_)) => true,
+                (None, None) => false,
+            };
+            let relevant = was_active.contains(&id)
+                || now_active.contains(&id)
+                || old.is_some_and(|r| r.selected)
+                || new.is_some_and(|r| r.selected);
+            if proxy_changed || active_changed || (content_changed && relevant) {
                 locations.insert(rule.app.location.clone());
             }
         }

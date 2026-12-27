@@ -19,6 +19,7 @@ fn rule(name: &str) -> Rule {
         app: Application::from_path(&path).unwrap(),
         proxy_id: "p1".into(),
         on_failure: Policy::Block,
+        selected: true,
     }
 }
 

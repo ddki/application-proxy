@@ -1,8 +1,39 @@
 import { useState } from "react"
-import { Minus, Plus, Settings2, Check } from "lucide-react"
+import { Minus, Plus, Settings2, Check, Server } from "lucide-react"
 import { ProgramIcon } from "@/components/ApplicationList"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { useApplicationCatalog, type Snapshot } from "@/lib/proxy"
+import { address, shortcutKey, useApplicationCatalog, type ProxyConfig, type Rule, type Shortcut, type Snapshot } from "@/lib/proxy"
+
+export function LaunchChooser({ rules, proxies, busy, onChoose }: {
+  rules: Rule[]
+  proxies: ProxyConfig[]
+  busy: boolean
+  onChoose: (ruleId: string) => void
+}) {
+  const proxyById = new Map(proxies.map(proxy => [proxy.id, proxy]))
+  return <div className="grid gap-2" aria-label="选择启动使用的代理">
+    {rules.map(rule => {
+      const proxy = proxyById.get(rule.proxyId)
+      return <Button key={rule.id} variant="outline" disabled={busy}
+        className="h-auto justify-start gap-3 py-2.5 text-left"
+        aria-label={"使用 " + (proxy?.name ?? "代理") + " 启动"}
+        onClick={() => onChoose(rule.id)}>
+        <Server className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">{proxy?.name ?? "代理"}</span>
+          <span className="block truncate text-xs text-muted-foreground">
+            {proxy ? `${proxy.kind.toUpperCase()} · ${address(proxy)}` : "代理"}
+          </span>
+          <span className="block truncate text-xs text-muted-foreground">
+            {rule.onFailure === "restore" ? "常规启动（可能直连）" : "取消启动"}
+          </span>
+        </span>
+        {rule.selected && <Badge variant="secondary">默认</Badge>}
+      </Button>
+    })}
+  </div>
+}
 
 export function Launchpad({ config, term, busy, onAdd, onRemove, onLaunch }: {
   config: Snapshot
@@ -10,16 +41,21 @@ export function Launchpad({ config, term, busy, onAdd, onRemove, onLaunch }: {
   term: string
   onAdd: () => void
   onRemove: (key: string) => void
-  onLaunch: (key: string) => void
+  onLaunch: (key: string, ruleId?: string) => void
 }) {
   const { catalog } = useApplicationCatalog()
   const [editing, setEditing] = useState(false)
   const pins = config.shortcuts ?? []
   const names = new Map(catalog?.items.map(item => [item.app.appKey, item.label]))
   const proxies = new Map(config.proxies.map(p => [p.id, p.name]))
-  const routes = new Map(config.rules.map(r => [r.app.appKey, proxies.get(r.proxyId)]))
-  const visible = pins.filter(({ app, label }) => !term ||
-    [label, names.get(app.appKey), app.displayName, app.location, routes.get(app.appKey)].some(value => value?.toLowerCase().includes(term)))
+  const rules = new Map(config.rules.map(rule => [rule.id, rule]))
+  const routes = new Map(config.rules.filter(rule => rule.selected).map(rule => [rule.app.appKey, proxies.get(rule.proxyId)]))
+  const routeFor = (pin: Shortcut) => {
+    const rule = pin.ruleId ? rules.get(pin.ruleId) : undefined
+    return rule ? proxies.get(rule.proxyId) ?? "常规启动" : routes.get(pin.app.appKey) ?? "常规启动"
+  }
+  const visible = pins.filter(pin => !term ||
+    [pin.label, names.get(pin.app.appKey), pin.app.displayName, pin.app.location, routeFor(pin)].some(value => value?.toLowerCase().includes(term)))
   return <section aria-label="快速启动" className="launchpad relative isolate flex-1 overflow-y-auto">
     <svg aria-hidden className="landscape" viewBox="0 0 1100 480" preserveAspectRatio="none">
       <defs>
@@ -48,16 +84,17 @@ export function Launchpad({ config, term, busy, onAdd, onRemove, onLaunch }: {
       </Button>}
     </div>
     <ul className="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-x-2 gap-y-6">
-      {visible.map(({ app, label }) => {
-        const key = app.appKey
-        const icon = catalog?.icons[key]
-        const name = label || names.get(key) || app.displayName.replace(/\.exe$/i, "")
-        const route = routes.get(key) ?? "常规启动"
+      {visible.map(pin => {
+        const { app, label } = pin
+        const key = shortcutKey(pin)
+        const icon = catalog?.icons[app.appKey]
+        const name = label || names.get(key) || names.get(app.appKey) || app.displayName.replace(/\.exe$/i, "")
+        const route = routeFor(pin)
         return <li key={key}>
           <Button variant="ghost" className="launch-item" disabled={busy} title={app.location + " · " + route}
             aria-label={(editing ? "移除 " : "启动 ") + name}
             onClick={() => {
-              if (!editing) return onLaunch(key)
+              if (!editing) return onLaunch(app.appKey, pin.ruleId)
               if (pins.length === 1) setEditing(false)
               onRemove(key)
             }}>

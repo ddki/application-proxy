@@ -46,7 +46,7 @@ writeFileSync(join(work, "index.html"),
   '<!doctype html><meta charset="utf-8"><title>waiting</title><link rel="stylesheet" href="test.css"><div id="root"></div><script>window.onerror = msg => { document.title = "ERROR " + msg }</script><script src="test.js"></script>')
 for (const size of ["960,640", "540,420"]) {
   const html = execFileSync(browser, [
-    "--headless", "--no-first-run", "--disable-background-networking", "--disable-extensions",
+    "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--disable-background-networking", "--disable-extensions",
     "--user-data-dir=" + join(work, "profile"), "--window-size=" + size,
     "--virtual-time-budget=15000", "--dump-dom", pathToFileURL(join(work, "index.html")).href,
   ], { encoding: "utf8", timeout: 30000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })

@@ -150,7 +150,9 @@ pub struct SaveProxy {
 pub struct SaveRule {
     revision: u64,
     id: Option<String>,
+    #[serde(default)]
     selection_ids: Vec<String>,
+    app_key: Option<String>,
     proxy_id: String,
     on_failure: Policy,
     confirmation: Option<String>,
@@ -244,6 +246,8 @@ pub fn check_rule(state: State<'_, Desktop>, request: CheckRule) -> Result<(), P
 pub struct LaunchRequest {
     revision: u64,
     key: String,
+    #[serde(default)]
+    rule_id: Option<String>,
 }
 
 #[tauri::command]
@@ -259,7 +263,7 @@ pub async fn launch_application(
         .writable()?
         .as_ref()
         .ok_or(Problem::StorageFailed)?
-        .launch_plan(request.revision, &request.key)?;
+        .launch_plan_for(request.revision, &request.key, request.rule_id.as_deref())?;
     let data = app
         .path()
         .app_local_data_dir()
@@ -302,15 +306,39 @@ pub fn save_proxy(state: State<'_, Desktop>, request: SaveProxy) -> Result<Snaps
 }
 #[tauri::command]
 pub fn save_rule(state: State<'_, Desktop>, request: SaveRule) -> Result<Snapshot, Problem> {
-    apply(
-        state,
-        request.revision,
+    let change = if request.id.is_none()
+        && request.selection_ids.is_empty()
+        && let Some(app_key) = request.app_key
+    {
+        Change::AddEntry {
+            app_key,
+            proxy_id: request.proxy_id,
+            on_failure: request.on_failure,
+        }
+    } else {
         Change::Rule {
             id: request.id,
             selection_ids: request.selection_ids,
             proxy_id: request.proxy_id,
             on_failure: request.on_failure,
-        },
+        }
+    };
+    apply(state, request.revision, change, request.confirmation)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectRule {
+    revision: u64,
+    id: String,
+    confirmation: Option<String>,
+}
+
+#[tauri::command]
+pub fn select_rule(state: State<'_, Desktop>, request: SelectRule) -> Result<Snapshot, Problem> {
+    apply(
+        state,
+        request.revision,
+        Change::SelectRule { id: request.id },
         request.confirmation,
     )
 }

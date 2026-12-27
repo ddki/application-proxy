@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { AppWindow, Check, CircleAlert, Globe, Info, KeyRound, Plus, RefreshCw, Search, Server, LayoutGrid, X } from "lucide-react"
-import { Launchpad } from "@/components/Launchpad"
+import { Launchpad, LaunchChooser } from "@/components/Launchpad"
 import { ApplicationPicker } from "@/components/ApplicationList"
 import { RowActions } from "@/components/RowActions"
 import { Badge } from "@/components/ui/badge"
@@ -19,16 +19,17 @@ import { Command as CommandIcon, Settings } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ProxyForm } from "@/components/ProxyForm"
-import { RuleForm, RuleList, RuleChange } from "@/components/RuleList"
+import { RuleForm, RuleList, RuleChange, AppRulesEditor } from "@/components/RuleList"
 import {
-  launchApplication, updateShortcuts, type ShortcutEdit, address, mergeApplications, scanApplications, pickApplications, splitSelections, problem, newest, watchConfig, saveEdit, retryCleanup, retryCredentials,
+  launchApplication, updateShortcuts, type ShortcutEdit, address, groupRules, mergeApplications, scanApplications, pickApplications, splitSelections, problem, newest, watchConfig, saveEdit, retryCleanup, retryCredentials,
   type CredentialStatus, type Confirmation, type Edit, type ProxyConfig, type Rule, type Selection, type Snapshot,
 } from "@/lib/proxy"
 
 type Editor =
   | { type: "shortcut"; selections: Selection[] }
   | { type: "proxy"; proxy?: ProxyConfig; credential?: CredentialStatus }
-  | { type: "rule"; rule?: Rule; proxyId?: string; selections?: Selection[] }
+  | { type: "rule"; proxyId?: string; selections?: Selection[] }
+  | { type: "appRules"; appKey: string }
   | { type: "delete"; edit: Edit; title: string }
 
 function GettingStarted({ rules, hasProxy, action, open }: {
@@ -80,6 +81,7 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
   const [tab, setTab] = useState<"rules" | "proxies" | "shortcuts">("shortcuts")
   const [editor, setEditor] = useState<Editor & { revision: number }>()
   const [pending, setPending] = useState<{ edit: Edit; prompt: Confirmation; revision: number }>()
+  const [launchChoice, setLaunchChoice] = useState<{ key: string; app: Rule["app"]; rules: Rule[] }>()
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const [reload, setReload] = useState(0)
@@ -110,6 +112,7 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
     if (!locked) return
     setEditor(undefined)
     setPending(undefined)
+    setLaunchChoice(undefined)
     setNotice("")
     setError("")
   }, [locked])
@@ -130,7 +133,7 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
     if (busy || preview || (editor?.type !== "rule" && editor?.type !== "shortcut") || !config) return
     setBusy(true)
     try {
-      const items = await pickApplications(editor.type === "shortcut" || !editor.rule)
+      const items = await pickApplications(true)
       if (!items.length) return
       if (editor.type === "shortcut") {
         const used = new Set(config.shortcuts?.map(p => p.app.appKey))
@@ -139,10 +142,11 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
         setEditor({ ...editor, selections: mergeApplications(editor.selections, selected) })
         return
       }
-      const { fresh, duplicates } = splitSelections(items, config.rules.filter(r => r.id !== editor.rule?.id))
-      setError(duplicates.length ? "已跳过有规则的应用 " + duplicates.map(r => r.app.location).join("、") : "")
+      const proxyId = editor.proxyId ?? config.proxies[0]?.id
+      const { fresh, duplicates } = splitSelections(items, config.rules, proxyId)
+      setError(duplicates.length ? "已跳过已关联此代理的应用 " + duplicates.map(r => r.app.location).join("、") : "")
       if (fresh.length) {
-        const selections = editor.rule ? fresh : mergeApplications(editor.selections ?? [], fresh)
+        const selections = mergeApplications(editor.selections ?? [], fresh)
         setEditor(current => current === editor ? { ...editor, selections } : current)
       }
     } catch (e) {
@@ -172,31 +176,86 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
   const hasProxy = config.proxies.length > 0
   const isEmpty = (config[tab]?.length ?? 0) === 0
   const term = query.trim().toLowerCase()
+  const groups = groupRules(config.rules)
+  const proxyById = new Map(config.proxies.map(p => [p.id, p]))
   const matches = (...fields: string[]) => fields.some(value => value.toLowerCase().includes(term))
   const proxies = term ? config.proxies.filter(p => matches(p.name, p.kind, address(p))) : config.proxies
-  const proxyIds = new Set(proxies.map(p => p.id))
   const usage = new Map<string, number>()
   if (!rules) for (const rule of config.rules) usage.set(rule.proxyId, (usage.get(rule.proxyId) ?? 0) + 1)
-  const filtered = term ? config.rules.filter(rule => matches(rule.app.displayName, rule.app.location) || proxyIds.has(rule.proxyId)) : config.rules
+  const hits = new Map<string, string>()
+  const matchedGroups = term ? groups.flatMap(group => {
+    const appHit = matches(group.app.displayName, group.app.location)
+    const proxyHit = group.rules.find(rule => {
+      const proxy = proxyById.get(rule.proxyId)
+      return proxy ? matches(proxy.name, proxy.kind, address(proxy)) : false
+    })
+    if (!appHit && !proxyHit) return []
+    if (!appHit && proxyHit && proxyHit.id !== group.selected.id) {
+      hits.set(group.appKey, proxyById.get(proxyHit.proxyId)?.name ?? "代理")
+    }
+    return [group]
+  }) : groups
+  const filtered = matchedGroups.flatMap(group => group.rules)
   const noResults = !(rules ? filtered : proxies).length
   const action = rules && hasProxy ? "添加规则" : "添加代理"
   const open = () => setEditor({ revision: config.revision, type: rules && hasProxy ? "rule" : "proxy" })
   const close = () => { setEditor(undefined); setPending(undefined); setError("") }
-  const addingRules = editor?.type === "rule" && !editor.rule && !pending
+  const addingRules = editor?.type === "rule" && !pending
   const picking = addingRules || editor?.type === "shortcut"
   const title = editor?.type === "shortcut" ? "添加到快速启动" : pending ? "确认变更" : editor?.type === "proxy"
     ? (editor.proxy ? "编辑代理" : "添加代理") : editor?.type === "rule"
-      ? (editor.rule ? "编辑规则" : "添加规则") : "确认删除"
+      ? "添加规则" : editor?.type === "appRules" ? "编辑规则" : "确认删除"
 
-  const launch = async (key: string) => {
+  async function reselectApp(appKey: string) {
+    if (busy || preview || !config) return
+    try {
+      const items = await pickApplications(false)
+      if (!items.length) return
+      const group = groupRules(config.rules).find(item => item.appKey === appKey)
+      if (!group) return
+      const target = group.selected
+      const edit: Edit = { command: "save_rule", request: {
+        id: target.id, selectionIds: [items[0].selectionId], proxyId: target.proxyId, onFailure: target.onFailure,
+      } }
+      setBusy(true)
+      setError("")
+      try {
+        const next = await saveEdit(edit, config.revision)
+        setConfig(current => newest(current, next))
+        const moved = next.rules.find(rule => rule.id === target.id)
+        if (moved) setEditor(current => current?.type === "appRules" ? { ...current, appKey: moved.app.appKey } : current)
+        setNotice("已保存。")
+      } catch (e) {
+        const issue = e as Confirmation & { code?: string }
+        if (issue?.code === "confirmationRequired") setPending({ edit, prompt: issue, revision: config.revision })
+        else setError(problem(e, config))
+      } finally { setBusy(false) }
+    } catch (e) { setError(problem(e)) }
+  }
+
+  const launchWith = async (key: string, ruleId?: string) => {
     if (preview || busy) return
     setBusy(true)
     setNotice("")
     try {
-      const { message, warning } = await launchApplication(config.revision, key)
+      const { message, warning } = await launchApplication(config.revision, key, ruleId)
       setNotice(message, warning ? "warning" : "success")
     } catch (e) { setNotice(problem(e, config), "error") }
     finally { setBusy(false) }
+  }
+
+  const launch = (key: string, ruleId?: string) => {
+    if (preview || busy) return
+    if (ruleId) {
+      void launchWith(key, ruleId)
+      return
+    }
+    const group = groups.find(item => item.appKey === key)
+    if (group && group.rules.length > 1) {
+      setLaunchChoice({ key, app: group.app, rules: group.rules })
+      return
+    }
+    void launchWith(key)
   }
 
   const customize = async (change: ShortcutEdit) => {
@@ -217,11 +276,23 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
     if (preview || busy) return
     setBusy(true)
     setError("")
-    const revision = pending?.revision ?? editor?.revision ?? config.revision
+    const revision = pending?.revision ?? (editor?.type === "appRules" ? config.revision : editor?.revision ?? config.revision)
     try {
       if (revision !== config.revision) throw { code: "staleRevision" }
       const next = await saveEdit(edit, revision, confirmation, passwordRef.current?.value)
       setConfig(current => newest(current, next))
+      const keep = editor?.type === "appRules" && (edit.command === "save_rule" || edit.command === "select_rule")
+      if (keep) {
+        setNotice("已保存。")
+        setError("")
+        setPending(undefined)
+        if (edit.command === "save_rule" && edit.request.id) {
+          const moved = next.rules.find(rule => rule.id === edit.request.id)
+          if (moved) setEditor(current => current?.type === "appRules" ? { ...current, appKey: moved.app.appKey } : current)
+        }
+        if (edit.command === "save_rule") setTab("rules")
+        return
+      }
       if (edit.command !== "save_rule" || edit.request.id) setNotice(edit.command.startsWith("delete") ? "已删除。" : "已保存。")
       if (edit.command === "save_proxy" && !edit.request.id) setQuery("")
       if (edit.command === "save_rule") {
@@ -238,7 +309,7 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
       } else {
         setPending(undefined)
         setError(problem(e, config))
-        if (issue?.code === "credentialRequired" && edit.command === "set_rule_enabled") {
+        if (issue?.code === "credentialRequired" && (edit.command === "set_rule_enabled" || edit.command === "select_rule")) {
           const target = config.rules.find(rule => rule.id === edit.request.id)
           const proxy = config.proxies.find(p => p.id === target?.proxyId)
           if (proxy) setEditor({ revision: config.revision, type: "proxy", proxy, credential: config.credentials?.[proxy.id] })
@@ -251,7 +322,7 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
             void scanApplications({ kind: "refresh" })
           }
         }
-        if (edit.command === "set_rule_enabled") setNotice(problem(e, config), "error")
+        if (edit.command === "set_rule_enabled" || edit.command === "select_rule") setNotice(problem(e, config), "error")
         if (["staleRevision", "rolledBack", "applyFailed"].includes(issue?.code ?? "")) {
           close()
           setNotice(problem(e), "error")
@@ -273,6 +344,7 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
     setEditor(type === "shortcut" ? { type, revision, selections: [] } : { type, revision })
   }
   const update = info?.updates ? () => { setSettings(undefined); updates.show() } : undefined
+  const editingGroup = editor?.type === "appRules" ? groups.find(group => group.appKey === editor.appKey) : undefined
 
   return (
     <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-2 px-3 pt-2 sm:px-5 sm:pt-3">
@@ -332,10 +404,19 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
                 <p role="status">没有匹配的{rules ? "规则" : "代理"}</p>
                 <Button variant="outline" size="sm" onClick={() => { setQuery(""); searchRef.current?.focus() }}>清除筛选</Button>
               </Empty> :
-              rules ? <RuleList config={{ ...config, rules: filtered }} busy={busy}
-                onLaunch={launch} onPin={ruleId => customize({ kind: "pin", ruleId })}
+              rules ? <RuleList config={{ ...config, rules: filtered }} busy={busy} hints={hits}
+                onLaunch={launch} onPin={(rule, pinned) => {
+                  if (!pinned) {
+                    void customize({ kind: "pin", ruleId: rule.id })
+                    return
+                  }
+                  const shortcut = config.shortcuts?.find(pin => pin.ruleId === rule.id)
+                    ?? config.shortcuts?.find(pin => !pin.ruleId && pin.app.appKey === rule.app.appKey)
+                  if (shortcut) void customize({ kind: "remove", key: shortcut.ruleId ?? shortcut.app.appKey })
+                }}
                 onToggle={(id, enabled) => submit({ command: "set_rule_enabled", request: { id, enabled } })}
-                onEdit={rule => setEditor({ revision: config.revision, type: "rule", rule })}
+                onSelect={rule => submit({ command: "select_rule", request: { id: rule.id } })}
+                onEdit={rule => setEditor({ revision: config.revision, type: "appRules", appKey: rule.app.appKey })}
                 onDelete={rule => setEditor({ revision: config.revision, type: "delete", title: rule.app.displayName, edit: { command: "delete_rule", request: { id:rule.id } } })} />
               : <ul className="divide-y">{proxies.map(p => (
                 <li key={p.id} className="flex items-center gap-2 px-3 py-3 hover:bg-muted/60 sm:gap-3 sm:px-5">
@@ -379,14 +460,32 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
       {updates.dialog}
       {command && <CommandPalette config={config} close={() => setCommand(false)} navigate={navigate}
         settings={setSettings} update={update} add={busy || locked ? undefined : add} launch={preview || busy || locked ? undefined : launch} />}
+      {launchChoice && !locked && <Dialog open onOpenChange={value => { if (!value && !busy) setLaunchChoice(undefined) }}>
+        <DialogContent showCloseButton={!busy} className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-5 sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>选择启动使用的代理</DialogTitle>
+            <DialogDescription>{launchChoice.app.displayName} 配置了多个代理，请选择本次启动使用的代理。选择不会改变默认规则。</DialogDescription>
+          </DialogHeader>
+          <div className="-mx-5 my-1 grid min-h-0 gap-2 overflow-y-auto px-5 py-1">
+            <LaunchChooser rules={launchChoice.rules} proxies={config.proxies} busy={busy} onChoose={ruleId => {
+              const choice = launchChoice
+              setLaunchChoice(undefined)
+              void launchWith(choice.key, ruleId)
+            }} />
+          </div>
+          <DialogFooter className="-mx-5 -mb-5 flex-row justify-end border-t bg-popover px-5 py-3">
+            <Button variant="outline" disabled={busy} onClick={() => setLaunchChoice(undefined)}>取消</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>}
       {(editor || pending) && !locked && <Dialog open onOpenChange={value => { if (!value && !busy) close() }}>
         <DialogContent showCloseButton={!busy}
           initialFocus={picking ? () => document.querySelector<HTMLInputElement>('[data-slot="dialog-content"] input[type="search"]') : undefined}
-          className={`max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-5 ${picking ? "max-md:gap-2 sm:max-w-[min(54rem,calc(100vw-2rem))]" : "sm:max-w-md"}`}>
+          className={`max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-5 ${picking ? "max-md:gap-2 sm:max-w-[min(54rem,calc(100vw-2rem))]" : editor?.type === "appRules" ? "sm:max-w-lg" : "sm:max-w-md"}`}>
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription className={picking ? "max-md:sr-only" : undefined}>{pending ? "以下应用将受影响，请核对后确认。" :
-              editor?.type === "delete" ? "移除后将无法恢复此配置。" :
+              editor?.type === "delete" ? "移除后将无法恢复此配置。" : editor?.type === "appRules" ? "管理该应用的代理条目，切换后从当前规则启动或生效。" :
                 preview ? "浏览器预览不保存配置。" : config.effective?.length ? "变更生效后仅影响新连接。" : "从本工具启动时应用规则，外部启动保持原设置。"}</DialogDescription>
           </DialogHeader>
           <div className="-mx-5 -my-1 grid min-h-0 gap-3 overflow-y-auto px-5 py-1">
@@ -400,6 +499,9 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
                   ? "启用后，本程序及继承规则的子进程的新连接会使用指定代理。系统可能要求授权，并按需在本机临时监听转发连接。停用最后一条规则后停止接收，已有连接结束后释放。"
                   : "停用后，新连接将重新匹配上级规则，没有上级规则时恢复原路径。"}
               </p>}
+              {pending.edit.command === "select_rule" && <p className="text-sm leading-6">
+                确认后该应用的新连接将使用所选代理与故障策略，已有连接继续使用原路径。
+              </p>}
               {pending.prompt.mayRestore && <p className="text-destructive">恢复原路径可能直接联网。</p>}
             </div>}
             <div hidden={!!pending} className="min-w-0">
@@ -408,9 +510,16 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
               {editor?.type === "shortcut" && <ApplicationPicker selected={editor.selections} rules={config.shortcuts ?? []}
                 disabled={busy || preview} preview={preview} onPick={chooseFiles}
                 onChange={selections => { setEditor({ ...editor, selections }); setError("") }} />}
-              {editor?.type === "rule" && <RuleForm key={editor.rule?.id} rule={editor.rule} initialProxyId={editor.proxyId} selections={editor.selections}
+              {editor?.type === "rule" && <RuleForm initialProxyId={editor.proxyId} selections={editor.selections}
                 config={config} onSubmit={submit} onPick={chooseFiles} disabled={busy || preview}
+                onProxyChange={proxyId => setEditor(current => current?.type === "rule" ? { ...current, proxyId } : current)}
                 preview={preview} onChange={selections => { setEditor({ ...editor, selections }); setError("") }} />}
+              {editor?.type === "appRules" && editingGroup && <AppRulesEditor group={editingGroup} config={config} busy={busy} preview={preview}
+                onSave={(rule, proxyId, onFailure) => submit({ command: "save_rule", request: { id: rule.id, selectionIds: [], proxyId, onFailure } })}
+                onSelect={rule => submit({ command: "select_rule", request: { id: rule.id } })}
+                onDelete={rule => setEditor({ revision: config.revision, type: "delete", title: rule.app.displayName, edit: { command: "delete_rule", request: { id: rule.id } } })}
+                onAdd={(proxyId, onFailure) => submit({ command: "save_rule", request: { selectionIds: [], appKey: editor.appKey, proxyId, onFailure } })}
+                onReselect={() => reselectApp(editor.appKey)} />}
               {editor?.type === "delete" && <p className="break-all">{editor.title}</p>}
             </div>
             {error && <Alert variant="destructive"><CircleAlert /><AlertDescription className="break-all">{error}</AlertDescription></Alert>}
@@ -425,7 +534,8 @@ export function Workspace({ preview, native, runtime }: { preview: boolean; nati
               : editor?.type === "delete" ? <Button variant="destructive" disabled={busy} onClick={() => submit(editor.edit)}>删除</Button>
               : editor?.type === "shortcut" ? <Button disabled={preview || busy || !editor.selections.length}
                 onClick={() => customize({ kind: "add", selectionIds: editor.selections.map(s => s.selectionId) })}>添加所选应用</Button>
-              : <Button form="edit" type="submit" disabled={preview || busy || (editor?.type === "rule" && !editor.selections?.length && !editor.rule)}>{busy ? "请稍候…" : editor?.type === "rule" && (editor.selections?.length ?? 0) > 1 ? `保存 ${editor.selections?.length} 条规则` : "保存"}</Button>}
+              : editor?.type === "appRules" ? null
+              : <Button form="edit" type="submit" disabled={preview || busy || (editor?.type === "rule" && !editor.selections?.length)}>{busy ? "请稍候…" : editor?.type === "rule" && (editor.selections?.length ?? 0) > 1 ? `保存 ${editor.selections?.length} 条规则` : "保存"}</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>}

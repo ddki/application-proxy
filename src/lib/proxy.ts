@@ -19,6 +19,7 @@ export interface Rule {
   app: Application
   proxyId: string
   onFailure: "block" | "restore"
+  selected: boolean
 }
 export type Outcome = null | { state: "proxied" } |
   { state: "blocked" | "restored"; reason: "connect" | "login" | "unsupported" }
@@ -55,7 +56,10 @@ type LoginEdit = { mode: "none" } | {
   secretAction?: "keep" | "replace" | "clear"
 }
 
-export type Shortcut = { app: Application; label?: string | null }
+export type Shortcut = { app: Application; label?: string | null; ruleId?: string }
+export function shortcutKey(pin: Shortcut) {
+  return pin.ruleId ?? pin.app.appKey
+}
 export type ShortcutEdit =
   | { kind: "add"; selectionIds: string[] }
   | { kind: "pin"; ruleId: string }
@@ -73,8 +77,9 @@ const launchMessages = {
   chromium: "已用独立的浏览器配置启动，不影响原浏览器配置。",
 }
 
-export async function launchApplication(revision: number, key: string) {
-  const mode = await invoke<keyof typeof launchMessages>("launch_application", { request: { revision, key } })
+export async function launchApplication(revision: number, key: string, ruleId?: string) {
+  const request = ruleId ? { revision, key, ruleId } : { revision, key }
+  const mode = await invoke<keyof typeof launchMessages>("launch_application", { request })
   return { message: launchMessages[mode], warning: mode === "restored" || mode === "environment" }
 }
 
@@ -97,8 +102,9 @@ export interface Snapshot {
 
 export type Edit =
   | { command: "set_rule_enabled"; request: { id: string; enabled: boolean } }
+  | { command: "select_rule"; request: { id: string } }
   | { command: "save_proxy"; request: Omit<ProxyConfig, "id" | "auth"> & { id?: string; auth: LoginEdit } }
-  | { command: "save_rule"; request: Pick<Rule, "proxyId" | "onFailure"> & { id?: string; selectionIds: string[] } }
+  | { command: "save_rule"; request: Pick<Rule, "proxyId" | "onFailure"> & { id?: string; selectionIds: string[]; appKey?: string } }
   | { command: "delete_rule" | "delete_proxy"; request: { id: string } }
 
 export interface Confirmation {
@@ -133,6 +139,8 @@ const messages: Record<string, string> = {
   missingApp: "找不到原程序或位置已改变。请重新选择程序，再保存规则。",
   missingProxy: "代理已不存在，请重新选择。",
   missingRule: "规则已不存在，请刷新后重试。",
+  invalidConfig: "配置状态无效，请刷新后重试。",
+  invalidId: "配置标识无效，请刷新后重试。",
   busy: "另一窗口正在管理此配置。请关闭另一窗口后重试。",
   corrupt: "配置文件损坏或版本不兼容。已保留原文件，请恢复配置后重试。",
   staleRevision: "配置或确认信息已变化，请刷新后重试。",
@@ -154,8 +162,14 @@ export function problem(error: unknown, config?: Snapshot): string {
   const code = issue?.field?.code ?? issue?.code
   if (code === "duplicateApp") {
     const existing = config?.rules.find(rule => rule.id === issue?.field?.ruleId)
-    return "已为 " + (existing?.app.displayName ?? "该程序") + " 创建规则，请编辑原规则。"
+    return "该程序位置已创建规则，请编辑 " + (existing?.app.displayName ?? "原规则") + "。"
   }
+  if (code === "duplicateProxy") {
+    const existing = config?.rules.find(rule => rule.id === issue?.field?.ruleId)
+    const proxy = config?.proxies.find(item => item.id === existing?.proxyId)
+    return (existing?.app.displayName ? existing.app.displayName + " " : "") + "已配置该代理" + (proxy ? "（" + proxy.name + "）" : "") + "，请编辑原条目。"
+  }
+  if (code === "notCurrent") return "请先在代理下拉中选择该条目。"
   if (code === "inUse") return "请先解除以下应用的关联：" + issue?.affected?.join("、")
   return (code && messages[code]) || "操作未完成，请重试。"
 }
@@ -245,16 +259,30 @@ export async function pickApplications(multiple: boolean) {
   return invoke<Selection[]>("pick_application", { multiple })
 }
 
-export function splitSelections(items: Selection[], rules: Rule[]) {
-  const existing = new Map(rules.map(rule => [rule.app.appKey, rule]))
+export function splitSelections(items: Selection[], rules: Rule[], proxyId?: string) {
   const duplicates: Rule[] = []
   const fresh: Selection[] = []
   for (const item of items) {
-    const rule = existing.get(item.app.appKey)
-    if (rule) duplicates.push(rule)
+    const matches = rules.filter(rule => rule.app.appKey === item.app.appKey && (!proxyId || rule.proxyId === proxyId))
+    if (matches.length) duplicates.push(matches[0])
     else fresh.push(item)
   }
   return { fresh, duplicates }
+}
+
+export function groupRules(rules: Rule[]) {
+  const groups = new Map<string, Rule[]>()
+  for (const rule of rules) {
+    const list = groups.get(rule.app.appKey)
+    if (list) list.push(rule)
+    else groups.set(rule.app.appKey, [rule])
+  }
+  return Array.from(groups, ([appKey, entries]) => ({
+    appKey,
+    app: entries[0].app,
+    rules: entries,
+    selected: entries.find(rule => rule.selected) ?? entries[0],
+  }))
 }
 
 interface Catalog {

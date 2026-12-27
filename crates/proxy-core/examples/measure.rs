@@ -62,6 +62,7 @@ fn main() {
                 app,
                 proxy_id: "a".into(),
                 on_failure: Policy::Block,
+                selected: true,
             });
         }
         let mut after = before.clone();

@@ -123,12 +123,27 @@ impl Store {
             Err(err) if err.kind() == ErrorKind::NotFound => OnDisk::default(),
             Err(_) => return Err(Problem::StorageFailed),
         };
+        let config = config.upgrade();
         config.validate().map_err(|_| Problem::Corrupt)?;
+        let mut shortcuts = shortcuts;
+        for pin in &mut shortcuts {
+            if pin.rule_id.is_none()
+                && let Some(rule) = config.selected_rule(&pin.app.app_key)
+            {
+                pin.rule_id = Some(rule.id.clone());
+            }
+        }
         let mut keys = std::collections::HashSet::new();
-        if shortcuts
-            .iter()
-            .any(|pin| pin.app.validate().is_err() || !keys.insert(&pin.app.app_key))
-        {
+        if shortcuts.iter().any(|pin| {
+            pin.app.validate().is_err()
+                || pin.rule_id.as_ref().is_some_and(|id| {
+                    !config
+                        .rules
+                        .iter()
+                        .any(|rule| &rule.id == id && rule.app.app_key == pin.app.app_key)
+                })
+                || !keys.insert(pin.key())
+        }) {
             return Err(Problem::Corrupt);
         }
         let mut unique = std::collections::HashSet::new();
@@ -154,10 +169,6 @@ impl Store {
 
     pub(crate) fn credential_journal(&self) -> PathBuf {
         self.path.with_file_name("credential-refs")
-    }
-
-    pub fn stage(&self, next: Config, references: References) -> Result<Staged, Problem> {
-        self.stage_with_shortcuts(next, references, self.shortcuts.clone())
     }
 
     pub fn stage_with_shortcuts(

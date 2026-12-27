@@ -17,6 +17,7 @@
     "allow-scan-applications",
     "allow-save-proxy",
     "allow-save-rule",
+    "allow-select-rule",
     "allow-check-rule",
     "allow-retry-cleanup",
     "allow-retry-credentials",

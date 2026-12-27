@@ -22,6 +22,7 @@ interface ListProps {
   selected: Selection[]
   rules: (Rule | Pick<Rule, "app">)[]
   proxies?: ProxyConfig[]
+  proxyId?: string
   disabled: boolean
   onChange: (items: Selection[]) => void
 }
@@ -30,24 +31,31 @@ function systemOnly(item: Selection, proxies?: ProxyConfig[]) {
   return proxies !== undefined && item.store === "system"
 }
 
-export function ApplicationList({ items, selected, rules, proxies, disabled, onChange, focusOnEmpty }: ListProps & {
+export function ApplicationList({ items, selected, rules, proxies, proxyId, disabled, onChange, focusOnEmpty }: ListProps & {
   items: Selection[]
   focusOnEmpty?: RefObject<HTMLButtonElement | null>
 }) {
   const { catalog } = useApplicationCatalog()
   const checked = new Set(selected.map(s => s.app.appKey))
-  const existing = new Map(rules.map(r => [r.app.appKey, r]))
+  const existing = new Map<string, (Rule | Pick<Rule, "app">)[]>()
+  for (const rule of rules) {
+    const list = existing.get(rule.app.appKey)
+    if (list) list.push(rule)
+    else existing.set(rule.app.appKey, [rule])
+  }
   const byId = new Map(proxies?.map(p => [p.id, p]))
   return (
     <ul className="max-h-[clamp(6.25rem,calc(100dvh-20rem),17rem)] overflow-y-auto overscroll-contain p-1 md:max-h-[min(36dvh,20rem)]" aria-label="本机应用列表">
       {items.map(item => {
         const { app, label } = item
         const unavailable = systemOnly(item, proxies)
-        const rule = existing.get(app.appKey)
-        const proxy = rule && "proxyId" in rule && byId.get(rule.proxyId)
+        const group = existing.get(app.appKey) ?? []
+        const entries = group.filter(rule => "proxyId" in rule) as Rule[]
+        const duplicate = entries.length > 0 && (!proxyId || entries.some(rule => rule.proxyId === proxyId))
+        const blocked = group.length > 0 && (entries.length === 0 || duplicate || !proxyId)
         return <li key={app.appKey} className="relative">
           <Label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted/70 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring has-checked:bg-primary/8 has-checked:text-primary has-disabled:cursor-default has-disabled:opacity-60">
-            <Checkbox aria-label={label ?? app.displayName} disabled={disabled || !!rule || unavailable}
+            <Checkbox aria-label={label ?? app.displayName} disabled={disabled || blocked || unavailable}
               checked={checked.has(app.appKey)} onCheckedChange={next => {
                 // In the selected-only view the focused row is about to disappear.
                 if (!next && focusOnEmpty) {
@@ -67,13 +75,20 @@ export function ApplicationList({ items, selected, rules, proxies, disabled, onC
               </span>
               <span className={`mt-0.5 block text-xs leading-4 text-muted-foreground ${focusOnEmpty ? "break-all" : "truncate"}`}>{unavailable ? "仅快速启动 · 系统激活无法传入代理" : item.store ? app.location.split("\\").at(-1) : app.location}</span>
             </span>
-            {rule && <span className="text-xs">{"proxyId" in rule ? "已有规则" : "已添加"}</span>}
+            {group.length > 0 && <span className="text-xs">
+              {entries.length === 0 ? "已添加" : duplicate ? "已有此代理规则" : `已有 ${entries.length} 条代理`}
+            </span>}
           </Label>
-          {rule && proxy && <Collapsible className="px-3 pb-2 pl-10 text-xs leading-5">
+          {entries.length > 0 && <Collapsible className="px-3 pb-2 pl-10 text-xs leading-5">
             <CollapsibleTrigger render={<Button type="button" variant="link" size="xs" />}>查看原规则</CollapsibleTrigger>
             <CollapsibleContent>
-            <div className="break-all">{proxy.name} · {proxy.kind.toUpperCase()} · {address(proxy)}</div>
-            <div>{rule.onFailure === "restore" ? "检查失败时常规启动，可能直接联网" : "检查失败时取消启动"}</div>
+              {entries.map(rule => {
+                const proxy = byId.get(rule.proxyId)
+                return <div key={rule.id} className="mt-1">
+                  <div className="break-all">{proxy ? `${proxy.name} · ${proxy.kind.toUpperCase()} · ${address(proxy)}` : "代理"}</div>
+                  <div>{rule.onFailure === "restore" ? "检查失败时常规启动，可能直接联网" : "检查失败时取消启动"}</div>
+                </div>
+              })}
             </CollapsibleContent>
           </Collapsible>}
         </li>
@@ -82,7 +97,7 @@ export function ApplicationList({ items, selected, rules, proxies, disabled, onC
   )
 }
 
-export function ApplicationPicker({ selected, rules, proxies, onChange, onPick, disabled, preview }: ListProps & {
+export function ApplicationPicker({ selected, rules, proxies, proxyId, onChange, onPick, disabled, preview }: ListProps & {
   preview: boolean
   onPick: () => void
 }) {
@@ -101,8 +116,10 @@ export function ApplicationPicker({ selected, rules, proxies, onChange, onPick, 
   const stores = choices.filter(s => s.store)
   const filterStore = storeOnly && stores.length > 0 && !onlySelected
   const visible = filterApplications(filterStore ? stores : choices, query)
-  const used = new Set(rules.map(r => r.app.appKey))
-  const available = visible.filter(s => !used.has(s.app.appKey) && !systemOnly(s, proxies))
+  const blocked = new Set(rules
+    .filter(rule => !("proxyId" in rule) || !proxyId || rule.proxyId === proxyId)
+    .map(rule => rule.app.appKey))
+  const available = visible.filter(s => !blocked.has(s.app.appKey) && !systemOnly(s, proxies))
   return (
     <div className="grid min-w-0 content-start gap-1.5 md:gap-2">
       <div className="flex flex-wrap items-center gap-1">
@@ -146,7 +163,7 @@ export function ApplicationPicker({ selected, rules, proxies, onChange, onPick, 
         </div>
         {catalog?.limited && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">部分目录不可读取或已达扫描上限，可直接选择文件。</p>}
         {error && <p className="p-3 text-xs text-destructive" role="alert">{error} <Button variant="link" size="xs" type="button" className="underline" onClick={() => void scanApplications({ kind: "refresh" })}>重试</Button></p>}
-        {visible.length > 0 ? <ApplicationList proxies={proxies} items={visible} selected={selected} rules={rules}
+        {visible.length > 0 ? <ApplicationList proxies={proxies} proxyId={proxyId} items={visible} selected={selected} rules={rules}
           focusOnEmpty={onlySelected ? selectionToggle : undefined} disabled={disabled} onChange={onChange} /> :
           <p role="status" className="px-4 py-8 text-center text-sm text-muted-foreground">
             {preview ? "浏览器预览无法扫描本机应用" : loading ? "正在扫描本机应用…" :

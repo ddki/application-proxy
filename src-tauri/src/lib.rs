@@ -42,6 +42,7 @@ pub fn run() {
             commands::scan_applications,
             commands::save_proxy,
             commands::save_rule,
+            commands::select_rule,
             commands::check_rule,
             commands::retry_cleanup,
             commands::retry_credentials,

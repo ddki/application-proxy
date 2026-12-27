@@ -13,10 +13,10 @@ after(() => vite.close())
 
 const { Workspace } = await vite.ssrLoadModule("/src/components/Workspace.tsx")
 const { ProxyForm } = await vite.ssrLoadModule("/src/components/ProxyForm.tsx")
-const { RuleForm, RuleList } = await vite.ssrLoadModule("/src/components/RuleList.tsx")
-const { readConfig, saveEdit } = await vite.ssrLoadModule("/src/lib/proxy.ts")
+const { RuleForm, RuleList, AppRulesEditor } = await vite.ssrLoadModule("/src/components/RuleList.tsx")
+const { readConfig, saveEdit, groupRules, problem } = await vite.ssrLoadModule("/src/lib/proxy.ts")
 const proxy = { id: "p", name: "Office", kind: "http", host: "::1", port: 8080, auth: { mode: "none" } }
-const rule = { id: "r", app: { displayName: "App.exe", location: "work/App.exe", appKey: "work/App.exe" }, proxyId: "p", onFailure: "restore" }
+const rule = { id: "r", app: { displayName: "App.exe", location: "work/App.exe", appKey: "work/App.exe" }, proxyId: "p", onFailure: "restore", selected: true }
 const config = { revision: 1, proxies: [proxy], rules: [rule] }
 
 test("browser preview is labelled and cannot persist changes", async () => {
@@ -33,9 +33,13 @@ test("proxy and rule forms present limits and direct-connection warning", () => 
   assert.match(html, /min="1"/)
   assert.match(html, /max="65535"/)
   assert.doesNotMatch(html, /type="password"/)
-  const edit = renderToStaticMarkup(createElement(RuleForm, { rule, config }))
-  assert.match(edit, /可能导致直接联网/)
+  const edit = renderToStaticMarkup(createElement(AppRulesEditor, {
+    group: groupRules([rule])[0], config, busy: false, preview: false,
+    onSave() {}, onSelect() {}, onDelete() {}, onAdd() {}, onReselect() {},
+  }))
+  assert.match(edit, /可能直连/)
   assert.match(edit, /\[::1\]:8080/)
+  assert.match(edit, /当前使用/)
 })
 
 test("saved rule shows its path and stays inactive", () => {
@@ -55,6 +59,12 @@ test("multi-select lists full locations, protects existing rules and permits rem
   const { fresh, duplicates } = splitSelections(items, [existing])
   assert.deepEqual(fresh, items.slice(1))
   assert.deepEqual(duplicates, [existing])
+  const append = splitSelections(items, [existing], "other")
+  assert.deepEqual(append.fresh, items)
+  assert.deepEqual(append.duplicates, [])
+  const duplicate = splitSelections(items, [existing], "p")
+  assert.deepEqual(duplicate.fresh, items.slice(1))
+  assert.deepEqual(duplicate.duplicates, [existing])
   const html = renderToStaticMarkup(createElement(RuleForm, { config, selections: fresh }))
   for (const label of ["已选 2 个应用", "b/App.exe", "c/App.exe", "清空", "选择文件", "搜索应用名称或路径"]) {
     assert.ok(html.includes(label), label)
@@ -118,6 +128,82 @@ test("browser preview never requests a desktop exit", async () => {
   await assert.rejects(requestExit("request"), /preview/)
 })
 
+test("multiple proxy entries share one row and the dropdown shows every entry", () => {
+  const backup = { ...proxy, id: "other", name: "Backup", port: 9090, kind: "socks5" }
+  const other = { ...rule, id: "r2", proxyId: "other", onFailure: "block", selected: false }
+  const multi = { revision: 2, proxies: [proxy, backup], rules: [rule, other] }
+  const html = renderToStaticMarkup(createElement(RuleList, { config: multi, hints: new Map([["work/App.exe", "Office"]]), onSelect() {} }))
+  assert.equal((html.match(/aria-label="选择 App.exe 的代理"/g) ?? []).length, 1)
+  assert.match(html, /Office · HTTP · \[::1\]:8080/)
+  assert.match(html, /Backup · SOCKS5 · \[::1\]:9090/)
+  assert.match(html, /搜索命中：Office/)
+  assert.equal(problem({ code: "invalidInput", field: { code: "duplicateProxy", ruleId: "r2" } }, multi), "App.exe 已配置该代理（Backup），请编辑原条目。")
+  assert.match(problem({ code: "invalidInput", field: { code: "notCurrent" } }), /代理下拉/)
+})
+
+test("rule pin button reflects quick launch shortcuts and can toggle", () => {
+  const pinned = renderToStaticMarkup(createElement(RuleList, { config: { ...config, shortcuts: [{ app: rule.app, ruleId: "r" }] }, onPin() {} }))
+  assert.match(pinned, /取消固定 App\.exe/)
+  assert.match(pinned, /aria-pressed="true"/)
+  assert.match(pinned, /fill="currentColor"/)
+  const backup = { ...proxy, id: "other", name: "Backup", port: 9090, kind: "socks5" }
+  const other = { ...rule, id: "r2", proxyId: "other", onFailure: "block", selected: false }
+  const otherPinned = renderToStaticMarkup(createElement(RuleList, {
+    config: { revision: 2, proxies: [proxy, backup], rules: [rule, other], shortcuts: [{ app: rule.app, ruleId: "r2" }] }, onPin() {},
+  }))
+  assert.match(otherPinned, /aria-label="固定到快速启动 App\.exe"/)
+  const unpinned = renderToStaticMarkup(createElement(RuleList, { config, onPin() {} }))
+  assert.match(unpinned, /固定到快速启动 App\.exe/)
+  assert.doesNotMatch(unpinned, /aria-pressed="true"/)
+})
+
+test("quick launch renders a separate pinned icon for each proxy entry", async () => {
+  const { Launchpad } = await vite.ssrLoadModule("/src/components/Launchpad.tsx")
+  const backup = { ...proxy, id: "other", name: "Backup", port: 9090, kind: "socks5" }
+  const other = { ...rule, id: "r2", proxyId: "other", onFailure: "block", selected: false }
+  const html = renderToStaticMarkup(createElement(Launchpad, {
+    config: { revision: 2, proxies: [proxy, backup], rules: [rule, other],
+      shortcuts: [{ app: rule.app, label: "App", ruleId: "r" }, { app: rule.app, label: "App", ruleId: "r2" }] },
+    term: "", busy: false, onAdd() {}, onRemove() {}, onLaunch() {},
+  }))
+  assert.match(html, /Office/)
+  assert.match(html, /Backup/)
+  assert.equal((html.match(/aria-label="启动 /g) ?? []).length, 2)
+})
+
+test("quick launch chooser lists every proxy entry and marks the default", async () => {
+  const { LaunchChooser } = await vite.ssrLoadModule("/src/components/Launchpad.tsx")
+  const backup = { ...proxy, id: "other", name: "Backup", port: 9090, kind: "socks5" }
+  const other = { ...rule, id: "r2", proxyId: "other", onFailure: "block", selected: false }
+  const html = renderToStaticMarkup(createElement(LaunchChooser, {
+    rules: [rule, other], proxies: [proxy, backup], busy: false, onChoose() {},
+  }))
+  for (const text of ["Office", "HTTP · [::1]:8080", "Backup", "SOCKS5 · [::1]:9090", "默认", "常规启动", "取消启动"]) {
+    assert.ok(html.includes(text), text)
+  }
+  assert.equal((html.match(/aria-label="使用 /g) ?? []).length, 2)
+})
+
+test("entry management and confirmations describe switching and replacement", async () => {
+  const { RuleChange } = await vite.ssrLoadModule("/src/components/RuleList.tsx")
+  const backup = { ...proxy, id: "other", name: "Backup", port: 9090, kind: "socks5" }
+  const other = { ...rule, id: "r2", proxyId: "other", onFailure: "block", selected: false }
+  const multi = { revision: 2, proxies: [proxy, backup], rules: [rule, other], generation: 1,
+    effective: [{ ruleId: "r", proxy, onFailure: "restore", instances: [] }] }
+  const selectHtml = renderToStaticMarkup(createElement(RuleChange, { config: multi, edit: { command: "select_rule", request: { id: "r2" } } }))
+  assert.match(selectHtml, /当前生效 · Office/)
+  assert.match(selectHtml, /切换为 · Backup/)
+  const deleteHtml = renderToStaticMarkup(createElement(RuleChange, { config: multi, edit: { command: "delete_rule", request: { id: "r" } } }))
+  assert.match(deleteHtml, /由 Backup · SOCKS5 · \[::1\]:9090 接替/)
+  const editor = renderToStaticMarkup(createElement(AppRulesEditor, {
+    group: groupRules([rule])[0], config: { revision: 2, proxies: [proxy, backup], rules: [rule] },
+    busy: false, preview: false, onSave() {}, onSelect() {}, onDelete() {}, onAdd() {}, onReselect() {},
+  }))
+  for (const label of ["当前使用", "保存条目", "删除条目", "添加代理条目", "重新选择"]) {
+    assert.ok(editor.includes(label), label)
+  }
+})
+
 test("application scan keeps selections across filters and excludes existing rules", async () => {
   const { scanApplications, mergeApplications, filterApplications } = await vite.ssrLoadModule("/src/lib/proxy.ts")
   await assert.rejects(scanApplications(), /preview/)
@@ -134,12 +220,20 @@ test("application scan keeps selections across filters and excludes existing rul
   const html = renderToStaticMarkup(createElement(ApplicationList, {
     items, selected, rules: [existing], query: "", loading: false,
   }))
-  assert.match(html, /已有规则/)
+  assert.match(html, /已有此代理规则/)
   assert.equal((html.match(/role="checkbox"/g) ?? []).length, 3)
   assert.equal((html.match(/aria-checked="true"/g) ?? []).length, 2)
   assert.match(html, /disabled=""/)
   assert.ok(html.includes("Alpha/app.exe"))
   assert.ok(html.includes("Beta/app.exe"))
+  const append = renderToStaticMarkup(createElement(ApplicationList, {
+    items, selected: [], rules: [existing], proxies: [proxy], proxyId: "other", query: "", loading: false,
+  }))
+  assert.match(append, /已有 1 条代理/)
+  const duplicate = renderToStaticMarkup(createElement(ApplicationList, {
+    items, selected: [], rules: [existing], proxies: [proxy], proxyId: "p", query: "", loading: false,
+  }))
+  assert.match(duplicate, /已有此代理规则/)
 })
 
 test("a rule reports per-instance traffic, inherited source and concrete recovery actions", () => {

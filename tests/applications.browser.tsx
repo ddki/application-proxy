@@ -8,13 +8,16 @@ const items = ["Alpha", "Beta", "已有", "手动"].map(key => ({
   selectionId: key, label: key, app: { displayName: key + ".exe", location: "C:/Apps/" + key + ".exe", appKey: key },
 }))
 const config = {
-  revision: 1, proxies: [{ id: "p", name: "Office", kind: "http", host: "localhost", port: 8080, auth: { mode: "none" } }],
-  rules: [{ id: "r", app: items[2].app, proxyId: "p", onFailure: "block" }],
+  revision: 1,
+  proxies: [
+    { id: "p", name: "Office", kind: "http", host: "localhost", port: 8080, auth: { mode: "none" } },
+    { id: "other", name: "Backup", kind: "socks5", host: "localhost", port: 9090, auth: { mode: "none" } },
+  ],
+  rules: [{ id: "r", app: items[2].app, proxyId: "p", onFailure: "block", selected: true }],
 }
 let snapshot: unknown = config
 const activated = {
   ...config, revision: 2, sequence: 3, canEnable: true, generation: 1,
-  proxies: [...config.proxies, { ...config.proxies[0], id: "other", name: "Backup", port: 9090 }],
   effective: [{ ruleId: "r", proxy: config.proxies[0], onFailure: "block", instances: [
     { id: "a", name: "helper.exe", inherited: true, tcp: { state: "proxied" }, udp: { state: "blocked", reason: "unsupported" }, dns: null },
   ] }],
@@ -23,7 +26,7 @@ const lost = { ruleIds: ["r"], reason: "attributionUnavailable", cleanupPending:
 const saves: string[][] = []
 const exits: string[] = []
 const launches: string[] = []
-let pins: typeof items = []
+let pins: Array<(typeof items)[number] & { ruleId?: string }> = []
 let updates = 0
 let installs = 0
 let logins = 0
@@ -32,7 +35,7 @@ let folders: {id: string; path: string}[] = []
 let removed = false
 Object.defineProperty(window, "isTauri", { value: true, configurable: true })
 mockIPC((command, args) => {
-  if (command === "runtime_info") return { platform: "fixture", arch: "test", version: "1.0.0", updates: true }
+  if (command === "runtime_info") return { platform: "fixture", arch: "test", version: "1.0.0", updates: true, install_supported: true }
   if (command === "check_update") return ++updates === 1 ? "1.0.1" : null
   if (command === "install_update") {
     if ((args as { version: string }).version !== "1.0.1") throw new Error("wrong version")
@@ -50,16 +53,17 @@ mockIPC((command, args) => {
     return
   }
   if (command === "launch_application") {
-    const { request } = args as { request: { revision: number; key: string } }
-    if (Object.keys(request).sort().join() !== "key,revision" || request.revision !== (snapshot as typeof config).revision) throw new Error("Invalid launch")
+    const { request } = args as { request: { revision: number; key: string; ruleId?: string } }
+    const keys = Object.keys(request).sort().join()
+    if ((keys !== "key,revision" && keys !== "key,revision,ruleId") || request.revision !== (snapshot as typeof config).revision) throw new Error("Invalid launch")
     launches.push(request.key)
     return request.key === "已有" ? "firefox" : "direct"
   }
   if (command === "update_shortcuts") {
     const { revision, change } = args as { revision: number; change: { kind: string; selectionIds: string[]; ruleId: string; key: string } }
-    if (change.kind === "pin" && change.ruleId === "r") pins.push(items[2])
+    if (change.kind === "pin" && change.ruleId === "r") pins.push({ ...items[2], ruleId: "r" })
     else if (change.kind === "add") pins.push(...items.filter(i => change.selectionIds.includes(i.selectionId)))
-    else if (change.kind === "remove") pins = pins.filter(i => i.app.appKey !== change.key)
+    else if (change.kind === "remove") pins = pins.filter(pin => (pin.ruleId ?? pin.app.appKey) !== change.key)
     else throw new Error("Invalid edit")
     return snapshot = { ...config, shortcuts: [...pins], revision: revision + 1, sequence: revision + 10 }
   }
@@ -105,16 +109,41 @@ mockIPC((command, args) => {
     logins++
     if (!request.confirmation) return Promise.reject({ code: "confirmationRequired", confirmation: "save", affected: ["A.exe"] })
     if (request.confirmation !== "save") throw new Error("unexpected confirmation")
-    return snapshot = { ...config, revision: 3, sequence: 7, canEnable: true, vaultAvailable: true,
-      proxies: [{ ...config.proxies[0], auth: { mode: "password", username: "fixture" } }],
+    return snapshot = { ...config, revision: 5, sequence: 9, canEnable: true, vaultAvailable: true,
+      proxies: [{ ...config.proxies[0], auth: { mode: "password", username: "fixture" } }, config.proxies[1]],
       credentials: { p: { remember: true, needsPassword: false } } }
   }
+  if (command === "select_rule") {
+    const { request } = args as { request: { id: string; confirmation?: string } }
+    const current = snapshot as typeof config & { sequence?: number; effective?: typeof activated.effective; generation?: number | null }
+    if (request.id === "r2") {
+      if (!request.confirmation && current.effective?.length) return Promise.reject({
+        code: "confirmationRequired", affected: [items[2].app.location], confirmation: "select", mayRestore: false,
+      })
+      if (request.confirmation && request.confirmation !== "select") throw new Error("Unexpected select confirmation")
+      const rules = current.rules.map(rule => ({ ...rule, selected: rule.id === "r2" }))
+      return snapshot = { ...current, revision: current.revision + 1, sequence: (current.sequence ?? 0) + 1, rules,
+        effective: current.effective?.map(item => ({ ...item, ruleId: "r2", proxy: config.proxies[1] })) }
+    }
+    throw new Error("Unexpected select " + request.id)
+  }
   if (command === "save_rule") {
-    const { request } = args as { request: { id?: string; proxyId: string; selectionIds: string[]; confirmation?: string } }
-    const ids = request.selectionIds
+    const { request } = args as { request: { id?: string; proxyId: string; onFailure: string; selectionIds?: string[]; appKey?: string; confirmation?: string } }
+    const ids = request.selectionIds ?? []
+    const current = snapshot as typeof config & { sequence?: number; canEnable?: boolean }
+    if (request.appKey && !request.id) {
+      if (request.proxyId !== "other" || request.appKey !== items[2].app.appKey) throw new Error("Unexpected add entry")
+      const entry = { id: "r2", app: current.rules[0].app, proxyId: request.proxyId, onFailure: request.onFailure, selected: false }
+      return snapshot = { ...current, revision: current.revision + 1, sequence: (current.sequence ?? 0) + 1,
+        rules: [...current.rules.filter(rule => rule.id !== "r2"), entry] }
+    }
+    if (request.id && ids.length === 1) {
+      const rules = current.rules.map(rule => rule.id === request.id ? { ...rule, app: items[3].app } : rule)
+      return snapshot = { ...current, revision: current.revision + 1, sequence: (current.sequence ?? 0) + 1, rules }
+    }
     if (request.id) {
-      if (request.proxyId !== "other" || ids.join() !== "手动") throw new Error("unexpected rule")
-      if (!request.confirmation) return Promise.reject({ code: "confirmationRequired", confirmation: "change", affected: [items[2].app.location, items[3].app.location] })
+      if (request.proxyId !== "other" || request.onFailure !== "block") throw new Error("unexpected rule")
+      if (!request.confirmation) return Promise.reject({ code: "confirmationRequired", confirmation: "change", affected: [items[2].app.location] })
       if (request.confirmation !== "change") throw new Error("unexpected confirmation")
       return Promise.reject({ code: "rolledBack" })
     }
@@ -123,7 +152,7 @@ mockIPC((command, args) => {
       return Promise.reject({ code: "missingSelection", selectionId: "Beta" })
     }
     saves.push(ids)
-    return snapshot = { ...config, revision: 2, sequence: 2, canEnable: true }
+    return snapshot = { ...current, revision: current.revision + 1, sequence: (current.sequence ?? 0) + 1, canEnable: true }
   }
   throw new Error(command)
 }, { shouldMockEvents: true })
@@ -307,18 +336,16 @@ async function run() {
   button("确认变更")!.click()
   await check("active", () => button("停用") && document.body.textContent?.includes("UDP · 已阻止") && document.body.textContent?.includes("继承自 已有.exe"))
   document.querySelector<HTMLButtonElement>('button[aria-label="编辑规则 已有.exe"]')!.click()
-  await check("reselect", () => button("重新选择"))
-  button("重新选择")!.click()
-  await check("new app", () => document.querySelector("#edit")?.textContent?.includes("手动.exe"))
-  const proxy = document.querySelector<HTMLSelectElement>("#edit select")!
-  proxy.value = "other"
-  proxy.dispatchEvent(new Event("change", { bubbles: true }))
-  await check("new path", () => proxy.value === "other" && !button("保存")?.disabled)
-  button("保存")!.click()
+  await check("edit entries", () => button("保存条目") && document.body.textContent?.includes("当前使用"))
+  const entryProxy = document.querySelector<HTMLSelectElement>('select[aria-label="条目代理 r"]')!
+  entryProxy.value = "other"
+  entryProxy.dispatchEvent(new Event("change", { bubbles: true }))
+  await check("entry proxy changed", () => entryProxy.value === "other")
+  button("保存条目")!.click()
   await check("compare paths", () => button("确认变更") && document.body.textContent?.includes("当前生效 · Office") && document.body.textContent.includes("变更后 · Backup"))
   button("返回")!.click()
-  await check("review edit", () => button("保存") && proxy.value === "other")
-  button("保存")!.click()
+  await check("review edit", () => button("保存条目") && entryProxy.value === "other")
+  button("保存条目")!.click()
   await check("confirm again", () => button("确认变更"))
   button("确认变更")!.click()
   await check("rollback", () => button("停用") && document.body.textContent?.includes("已恢复原配置") && document.body.textContent.includes("已生效 · 版本 1"))
@@ -333,6 +360,17 @@ async function run() {
   await check("clean", () => !document.querySelector("[data-slot=dialog-content]") && !button("重试清理") && document.body.textContent?.includes("已完成清理") && !button("添加规则")!.disabled)
   snapshot = { ...config, revision: 2, sequence: 6, canEnable: false, vaultAvailable: true, proxies: activated.proxies }
   document.dispatchEvent(new Event("visibilitychange"))
+  await check("reloaded rules", () => document.querySelector('button[aria-label="编辑规则 已有.exe"]'))
+  document.querySelector<HTMLButtonElement>('button[aria-label="编辑规则 已有.exe"]')!.click()
+  await check("reopen edit", () => button("添加代理条目") && document.body.textContent?.includes("当前使用"))
+  button("添加代理条目")!.click()
+  await check("second entry", () => document.querySelector('button[aria-label="删除条目 Backup"]'))
+  button("取消")!.click()
+  await check("close edit", () => !document.querySelector("[data-slot=dialog-content]"))
+  const ruleSelect = document.querySelector<HTMLSelectElement>('select[aria-label="选择 已有.exe 的代理"]')!
+  ruleSelect.value = "r2"
+  ruleSelect.dispatchEvent(new Event("change", { bubbles: true }))
+  await check("switch selected entry", () => document.querySelector<HTMLSelectElement>('select[aria-label="选择 已有.exe 的代理"]')?.value === "r2" && document.body.textContent?.includes("SOCKS5"))
   tab("代理服务器").click()
   const editProxy = () => document.querySelector<HTMLButtonElement>('button[aria-label="编辑代理 Office"]')
   await check("edit proxy", editProxy)
@@ -379,7 +417,7 @@ async function run() {
     const dialog = document.querySelector<HTMLElement>("[data-slot=dialog-content]")!
     return dialog.scrollWidth <= dialog.clientWidth + 1 && dialog.clientHeight <= innerHeight
   })
-  snapshot = { ...config, revision: 4, sequence: 8, canEnable: true, proxies: [{ ...config.proxies[0], name: "Remote update" }] }
+  snapshot = { ...config, revision: 6, sequence: 12, canEnable: true, proxies: [{ ...config.proxies[0], name: "Remote update" }] }
   document.dispatchEvent(new Event("visibilitychange"))
   await check("new revision", () => document.querySelector('button[aria-label="编辑代理 Remote update"]'))
   button("保存")!.click()
@@ -390,7 +428,11 @@ async function run() {
   named("启动 已有.exe")!.click()
   await check("launch status", () => document.body.textContent?.includes("独立的 Firefox") && launches.join() === "已有")
   named("固定到快速启动 已有.exe")!.click()
-  await check("pinned", () => named("固定到快速启动 已有.exe")?.disabled && pins.length === 1)
+  await check("pinned", () => named("取消固定 已有.exe")?.getAttribute("aria-pressed") === "true" && pins.length === 1)
+  named("取消固定 已有.exe")!.click()
+  await check("unpinned", () => named("固定到快速启动 已有.exe") && pins.length === 0)
+  named("固定到快速启动 已有.exe")!.click()
+  await check("pinned again", () => named("取消固定 已有.exe") && pins.length === 1)
   await check("floating notice", () => {
     const toast = document.querySelector('[data-slot=toast-viewport]')
     return toast?.textContent?.includes("已添加到快速启动") && getComputedStyle(toast).position === "fixed"

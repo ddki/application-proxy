@@ -45,7 +45,7 @@ fn one_writer_and_no_clobber_on_damaged_config() {
     drop(store);
     for invalid in [
         "{",
-        "{\"schemaVersion\":2,\"revision\":0,\"rules\":[],\"proxies\":[]}",
+        "{\"schemaVersion\":3,\"revision\":0,\"rules\":[],\"proxies\":[]}",
     ] {
         fs::write(dir.0.join("config.json"), invalid).unwrap();
         assert!(matches!(Store::open(&dir.0), Err(Problem::Corrupt)));
@@ -212,7 +212,7 @@ fn batch_is_atomic_and_confirms_all_paths_once() {
     assert!(matches!(
         state.apply(2, create(selection_ids), None),
         Err(Problem::InvalidInput {
-            field: proxy_core::model::Error::DuplicateApp(_)
+            field: proxy_core::model::Error::DuplicateProxy(_)
         })
     ));
     let edit = Change::Rule {
@@ -650,9 +650,9 @@ pub(crate) mod native_readback {
         controllable(session, apply, inspect).0
     }
 
-    type Status = Arc<Mutex<Result<Readback, LossReason>>>;
+    pub(crate) type Status = Arc<Mutex<Result<Readback, LossReason>>>;
 
-    fn controllable(
+    pub(crate) fn controllable(
         session: Session,
         apply: crate::platform::ApplyHandler,
         inspect: crate::platform::InspectHandler,
@@ -2250,5 +2250,683 @@ pub(crate) mod native_readback {
         assert_eq!(backend.owned().unwrap(), vec![old]);
         s.apply(1, Change::DeleteProxy { id }, None).unwrap();
         assert!(backend.0.lock().unwrap().entries.is_empty());
+    }
+}
+
+mod multi_proxy_tests {
+    use super::*;
+    use crate::launcher::ShortcutEdit;
+    use crate::session::Owner;
+    use proxy_core::model::{Error as ModelError, Rule};
+
+    fn view(s: &Session) -> serde_json::Value {
+        serde_json::to_value(s.snapshot()).unwrap()
+    }
+
+    fn controlled(dir: &Temp) -> Owner {
+        let session = Session::open(&dir.0).unwrap();
+        super::native_readback::controllable(
+            session,
+            Box::new(|_, request| Ok(request.clone())),
+            Box::new(|| Ok(vec![])),
+        )
+        .0
+    }
+
+    fn apps(dir: &Temp) -> (PathBuf, PathBuf) {
+        let first = std::env::current_exe().unwrap();
+        let second = dir.0.join("助手 B.exe");
+        fs::write(&second, b"fixture").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&second, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        (first, second)
+    }
+
+    fn add_proxy(s: &mut Session, name: &str, kind: Kind, port: u16, auth: Auth) -> String {
+        let revision = s.config().revision;
+        s.apply(
+            revision,
+            Change::Proxy {
+                id: None,
+                name: name.into(),
+                kind,
+                host: "localhost".into(),
+                port,
+                auth,
+            },
+            None,
+        )
+        .unwrap()
+        .proxies
+        .iter()
+        .find(|p| p.name == name)
+        .unwrap()
+        .id
+        .clone()
+    }
+
+    fn create_rule(s: &mut Session, token: &str, proxy_id: &str, policy: Policy) -> Rule {
+        let revision = s.config().revision;
+        let saved = s
+            .apply(
+                revision,
+                Change::Rule {
+                    id: None,
+                    selection_ids: vec![token.to_owned()],
+                    proxy_id: proxy_id.to_owned(),
+                    on_failure: policy,
+                },
+                None,
+            )
+            .unwrap();
+        saved.rules.last().unwrap().clone()
+    }
+
+    fn activate(s: &mut Session, id: &str) {
+        let revision = s.config().revision;
+        let edit = Change::Enable {
+            id: id.to_owned(),
+            enabled: true,
+        };
+        match s.apply(revision, edit.clone(), None) {
+            Err(Problem::ConfirmationRequired { confirmation, .. }) => {
+                s.apply(revision, edit, Some(confirmation)).unwrap();
+            }
+            Ok(_) => {}
+            result => panic!("{result:?}"),
+        }
+    }
+
+    fn confirmation(s: &mut Session, edit: Change) -> String {
+        let revision = s.config().revision;
+        match s.apply(revision, edit, None) {
+            Err(Problem::ConfirmationRequired {
+                confirmation,
+                affected,
+                ..
+            }) => {
+                assert!(!affected.is_empty());
+                confirmation
+            }
+            result => panic!("{result:?}"),
+        }
+    }
+
+    #[test]
+    fn select_rule_swaps_the_active_entry_only_after_confirmation() {
+        let dir = Temp::new("select-active");
+        let mut owner = controlled(&dir);
+        let s = owner.session.as_mut().unwrap();
+        let p1 = add_proxy(s, "Office", Kind::Http, 8080, Auth::None);
+        let p2 = add_proxy(s, "Backup", Kind::Socks5, 9090, Auth::None);
+        let (_, second) = apps(&dir);
+        let selection = s.select(&[second]).unwrap().remove(0);
+        let r1 = create_rule(s, &selection.selection_id, &p1, Policy::Block);
+        let revision = s.config().revision;
+        let saved = s
+            .apply(
+                revision,
+                Change::AddEntry {
+                    app_key: r1.app.app_key.clone(),
+                    proxy_id: p2.clone(),
+                    on_failure: Policy::Restore,
+                },
+                None,
+            )
+            .unwrap();
+        let r2 = saved
+            .rules
+            .iter()
+            .find(|r| r.proxy_id == p2)
+            .unwrap()
+            .clone();
+        assert!(r1.selected);
+        assert!(!r2.selected);
+        let revision = s.config().revision;
+        assert!(matches!(
+            s.apply(
+                revision,
+                Change::Enable {
+                    id: r2.id.clone(),
+                    enabled: true
+                },
+                None
+            ),
+            Err(Problem::InvalidInput {
+                field: ModelError::NotCurrent
+            })
+        ));
+        activate(s, &r1.id);
+        assert_eq!(view(s)["effective"][0]["ruleId"], r1.id);
+        let revision = s.config().revision;
+        let before = s.config().clone();
+        let token = match s.apply(revision, Change::SelectRule { id: r2.id.clone() }, None) {
+            Err(Problem::ConfirmationRequired {
+                confirmation,
+                affected,
+                may_restore,
+            }) => {
+                assert!(may_restore);
+                assert!(affected.contains(&r1.app.location));
+                confirmation
+            }
+            result => panic!("{result:?}"),
+        };
+        assert_eq!(s.config(), &before);
+        assert_eq!(view(s)["effective"][0]["ruleId"], r1.id);
+        let next = s
+            .apply(
+                revision,
+                Change::SelectRule { id: r2.id.clone() },
+                Some(token),
+            )
+            .unwrap();
+        assert!(next.rules.iter().any(|r| r.id == r2.id && r.selected));
+        assert!(next.rules.iter().any(|r| r.id == r1.id && !r.selected));
+        let snapshot = view(s);
+        let effective = snapshot["effective"].as_array().unwrap();
+        assert_eq!(effective.len(), 1);
+        assert_eq!(effective[0]["ruleId"], r2.id);
+        assert_eq!(effective[0]["proxy"]["id"], p2);
+        let revision = s.config().revision;
+        let idle = s
+            .apply(revision, Change::SelectRule { id: r2.id.clone() }, None)
+            .unwrap();
+        assert_eq!(idle.revision, revision);
+        let revision = s.config().revision;
+        assert!(matches!(
+            s.apply(
+                revision,
+                Change::SelectRule { id: r1.id.clone() },
+                Some("wrong".into()),
+            ),
+            Err(Problem::StaleRevision)
+        ));
+        let token = confirmation(s, Change::SelectRule { id: r1.id.clone() });
+        s.apply(
+            revision,
+            Change::SelectRule { id: r1.id.clone() },
+            Some(token),
+        )
+        .unwrap();
+        assert_eq!(view(s)["effective"][0]["ruleId"], r1.id);
+        let revision = s.config().revision;
+        assert!(matches!(
+            s.apply(
+                revision,
+                Change::SelectRule {
+                    id: "missing".into()
+                },
+                None,
+            ),
+            Err(Problem::InvalidInput {
+                field: ModelError::MissingRule
+            })
+        ));
+    }
+
+    #[test]
+    fn selecting_an_inactive_entry_persists_without_confirmation() {
+        let dir = Temp::new("select-inactive");
+        let mut state = Session::open(&dir.0).unwrap();
+        let s = &mut state;
+        let p1 = add_proxy(s, "Office", Kind::Http, 8080, Auth::None);
+        let p2 = add_proxy(s, "Backup", Kind::Socks5, 9090, Auth::None);
+        let (_, second) = apps(&dir);
+        let selection = s.select(std::slice::from_ref(&second)).unwrap().remove(0);
+        let r1 = create_rule(s, &selection.selection_id, &p1, Policy::Block);
+        let revision = s.config().revision;
+        let saved = s
+            .apply(
+                revision,
+                Change::AddEntry {
+                    app_key: r1.app.app_key.clone(),
+                    proxy_id: p2.clone(),
+                    on_failure: Policy::Restore,
+                },
+                None,
+            )
+            .unwrap();
+        let r2 = saved
+            .rules
+            .iter()
+            .find(|r| r.proxy_id == p2)
+            .unwrap()
+            .clone();
+        let revision = saved.revision;
+        let next = s
+            .apply(revision, Change::SelectRule { id: r2.id.clone() }, None)
+            .unwrap();
+        assert_eq!(next.revision, revision + 1);
+        assert!(next.rules.iter().any(|r| r.id == r2.id && r.selected));
+        assert!(next.rules.iter().any(|r| r.id == r1.id && !r.selected));
+        assert!(view(s)["effective"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn selecting_entry_without_password_fails_before_confirmation() {
+        let dir = Temp::new("select-credential");
+        let mut owner = controlled(&dir);
+        let s = owner.session.as_mut().unwrap();
+        let p1 = add_proxy(s, "Office", Kind::Http, 8080, Auth::None);
+        let p2 = add_proxy(
+            s,
+            "Locked",
+            Kind::Socks5,
+            9090,
+            Auth::Password {
+                username: "fixture".into(),
+            },
+        );
+        let (_, second) = apps(&dir);
+        let selection = s.select(&[second]).unwrap().remove(0);
+        let r1 = create_rule(s, &selection.selection_id, &p1, Policy::Block);
+        let revision = s.config().revision;
+        let saved = s
+            .apply(
+                revision,
+                Change::AddEntry {
+                    app_key: r1.app.app_key.clone(),
+                    proxy_id: p2.clone(),
+                    on_failure: Policy::Block,
+                },
+                None,
+            )
+            .unwrap();
+        let r2 = saved
+            .rules
+            .iter()
+            .find(|r| r.proxy_id == p2)
+            .unwrap()
+            .clone();
+        activate(s, &r1.id);
+        let revision = s.config().revision;
+        let before = s.config().clone();
+        assert!(matches!(
+            s.apply(revision, Change::SelectRule { id: r2.id }, None),
+            Err(Problem::CredentialRequired)
+        ));
+        assert_eq!(s.config(), &before);
+        assert_eq!(view(s)["effective"][0]["ruleId"], r1.id);
+    }
+
+    #[test]
+    fn deleting_selected_entry_promotes_the_next_saved_entry() {
+        let dir = Temp::new("delete-selected");
+        let mut owner = controlled(&dir);
+        let s = owner.session.as_mut().unwrap();
+        let p1 = add_proxy(s, "Office", Kind::Http, 8080, Auth::None);
+        let p2 = add_proxy(s, "Backup", Kind::Socks5, 9090, Auth::None);
+        let (_, second) = apps(&dir);
+        let selection = s.select(&[second]).unwrap().remove(0);
+        let r1 = create_rule(s, &selection.selection_id, &p1, Policy::Block);
+        let revision = s.config().revision;
+        let saved = s
+            .apply(
+                revision,
+                Change::AddEntry {
+                    app_key: r1.app.app_key.clone(),
+                    proxy_id: p2.clone(),
+                    on_failure: Policy::Block,
+                },
+                None,
+            )
+            .unwrap();
+        let r2 = saved
+            .rules
+            .iter()
+            .find(|r| r.proxy_id == p2)
+            .unwrap()
+            .clone();
+        let revision = s.config().revision;
+        s.apply(revision, Change::DeleteRule { id: r2.id.clone() }, None)
+            .unwrap();
+        assert_eq!(s.config().rules.len(), 1);
+        assert!(s.config().rules[0].selected);
+        let revision = s.config().revision;
+        let again = s
+            .apply(
+                revision,
+                Change::AddEntry {
+                    app_key: r1.app.app_key.clone(),
+                    proxy_id: p2.clone(),
+                    on_failure: Policy::Block,
+                },
+                None,
+            )
+            .unwrap();
+        let r2 = again
+            .rules
+            .iter()
+            .find(|r| r.proxy_id == p2)
+            .unwrap()
+            .clone();
+        assert!(r1.selected);
+        activate(s, &r1.id);
+        let token = confirmation(s, Change::DeleteRule { id: r1.id.clone() });
+        let revision = s.config().revision;
+        let next = s
+            .apply(
+                revision,
+                Change::DeleteRule { id: r1.id.clone() },
+                Some(token),
+            )
+            .unwrap();
+        assert!(next.rules.iter().all(|r| r.id != r1.id));
+        assert!(next.rules.iter().any(|r| r.id == r2.id && r.selected));
+        let snapshot = view(s);
+        let effective = snapshot["effective"].as_array().unwrap();
+        assert_eq!(effective.len(), 1);
+        assert_eq!(effective[0]["ruleId"], r2.id);
+        let p3 = add_proxy(
+            s,
+            "Locked",
+            Kind::Http,
+            7070,
+            Auth::Password {
+                username: "fixture".into(),
+            },
+        );
+        let revision = s.config().revision;
+        s.apply(
+            revision,
+            Change::AddEntry {
+                app_key: r1.app.app_key.clone(),
+                proxy_id: p3,
+                on_failure: Policy::Block,
+            },
+            None,
+        )
+        .unwrap();
+        let revision = s.config().revision;
+        let before = s.config().clone();
+        assert!(matches!(
+            s.apply(revision, Change::DeleteRule { id: r2.id.clone() }, None),
+            Err(Problem::CredentialRequired)
+        ));
+        assert_eq!(s.config(), &before);
+        assert_eq!(view(s)["effective"][0]["ruleId"], r2.id);
+    }
+
+    #[test]
+    fn relocating_an_app_updates_every_entry_and_rejects_occupied_locations() {
+        let dir = Temp::new("relocate-app");
+        let mut state = Session::open(&dir.0).unwrap();
+        let s = &mut state;
+        let p1 = add_proxy(s, "Office", Kind::Http, 8080, Auth::None);
+        let p2 = add_proxy(s, "Backup", Kind::Socks5, 9090, Auth::None);
+        let (first, second) = apps(&dir);
+        let selection = s.select(std::slice::from_ref(&second)).unwrap().remove(0);
+        let r1 = create_rule(s, &selection.selection_id, &p1, Policy::Block);
+        let revision = s.config().revision;
+        s.apply(
+            revision,
+            Change::AddEntry {
+                app_key: r1.app.app_key.clone(),
+                proxy_id: p2.clone(),
+                on_failure: Policy::Block,
+            },
+            None,
+        )
+        .unwrap();
+        let moved = s.select(std::slice::from_ref(&first)).unwrap().remove(0);
+        let edit = Change::Rule {
+            id: Some(r1.id.clone()),
+            selection_ids: vec![moved.selection_id.clone()],
+            proxy_id: p1.clone(),
+            on_failure: Policy::Block,
+        };
+        let token = confirmation(s, edit.clone());
+        let revision = s.config().revision;
+        let next = s.apply(revision, edit, Some(token)).unwrap();
+        assert_eq!(next.rules.len(), 2);
+        assert!(
+            next.rules
+                .iter()
+                .all(|r| r.app.location == moved.app.location)
+        );
+        assert!(next.rules.iter().any(|r| r.id == r1.id && r.selected));
+        let _collision = create_rule(s, &selection.selection_id, &p2, Policy::Block);
+        let revision = s.config().revision;
+        let before = s.config().clone();
+        let edit = Change::Rule {
+            id: Some(r1.id.clone()),
+            selection_ids: vec![selection.selection_id.clone()],
+            proxy_id: p1,
+            on_failure: Policy::Block,
+        };
+        assert!(matches!(
+            s.apply(revision, edit, None),
+            Err(Problem::InvalidInput {
+                field: ModelError::DuplicateApp(_)
+            })
+        ));
+        assert_eq!(s.config(), &before);
+    }
+
+    #[test]
+    fn batch_adds_entries_for_existing_apps_and_is_atomic() {
+        let dir = Temp::new("batch-append");
+        let mut state = Session::open(&dir.0).unwrap();
+        let s = &mut state;
+        let p1 = add_proxy(s, "Office", Kind::Http, 8080, Auth::None);
+        let p2 = add_proxy(s, "Backup", Kind::Socks5, 9090, Auth::None);
+        let (first, second) = apps(&dir);
+        let tokens = s
+            .select(&[first.clone(), second.clone()])
+            .unwrap()
+            .into_iter()
+            .map(|item| item.selection_id)
+            .collect::<Vec<_>>();
+        create_rule(s, &tokens[0], &p1, Policy::Block);
+        let revision = s.config().revision;
+        let next = s
+            .apply(
+                revision,
+                Change::Rule {
+                    id: None,
+                    selection_ids: tokens.clone(),
+                    proxy_id: p2.clone(),
+                    on_failure: Policy::Block,
+                },
+                None,
+            )
+            .unwrap();
+        assert_eq!(next.rules.len(), 3);
+        let a = next
+            .rules
+            .iter()
+            .find(|r| r.app.location == first.to_string_lossy())
+            .unwrap();
+        let appended = next
+            .rules
+            .iter()
+            .find(|r| r.app.app_key == a.app.app_key && r.proxy_id == p2)
+            .unwrap();
+        assert!(a.selected && a.proxy_id == p1);
+        assert!(!appended.selected);
+        let b = next
+            .rules
+            .iter()
+            .find(|r| r.app.location == second.to_string_lossy())
+            .unwrap();
+        assert!(b.selected);
+        let revision = next.revision;
+        let before = next.clone();
+        assert!(matches!(
+            s.apply(
+                revision,
+                Change::Rule {
+                    id: None,
+                    selection_ids: tokens,
+                    proxy_id: p2,
+                    on_failure: Policy::Block,
+                },
+                None,
+            ),
+            Err(Problem::InvalidInput {
+                field: ModelError::DuplicateProxy(_)
+            })
+        ));
+        assert_eq!(s.config(), &before);
+    }
+
+    #[test]
+    fn legacy_schema_one_loads_without_writing_and_saves_as_schema_two() {
+        let dir = Temp::new("legacy-config");
+        let mut state = Session::open(&dir.0).unwrap();
+        let s = &mut state;
+        let p1 = add_proxy(s, "Office", Kind::Http, 8080, Auth::None);
+        let (_, second) = apps(&dir);
+        let selection = s.select(&[second]).unwrap().remove(0);
+        create_rule(s, &selection.selection_id, &p1, Policy::Block);
+        let config = s.config().clone();
+        drop(state);
+        let mut legacy = serde_json::to_value(&config).unwrap();
+        legacy["schemaVersion"] = serde_json::json!(1);
+        if let Some(rules) = legacy["rules"].as_array_mut() {
+            for rule in rules {
+                rule.as_object_mut().unwrap().remove("selected");
+            }
+        }
+        let app = legacy["rules"][0]["app"].clone();
+        legacy["shortcuts"] = serde_json::json!([{ "app": app, "label": null }]);
+        let path = dir.0.join("config.json");
+        let bytes = serde_json::to_vec_pretty(&legacy).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let mut reopened = Session::open(&dir.0).unwrap();
+        assert_eq!(reopened.config().schema_version, 2);
+        assert!(reopened.config().rules[0].selected);
+        assert_eq!(
+            view(&reopened)["shortcuts"][0]["ruleId"],
+            config.rules[0].id
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        let revision = reopened.config().revision;
+        reopened
+            .apply(
+                revision,
+                Change::Proxy {
+                    id: None,
+                    name: "Extra".into(),
+                    kind: Kind::Socks5,
+                    host: "localhost".into(),
+                    port: 9090,
+                    auth: Auth::None,
+                },
+                None,
+            )
+            .unwrap();
+        let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(written["schemaVersion"], 2);
+        assert_eq!(written["rules"][0]["selected"], true);
+    }
+
+    #[test]
+    fn shortcuts_bind_individual_proxy_entries_and_cleanup_on_delete() {
+        let dir = Temp::new("shortcuts-multi");
+        let mut state = Session::open(&dir.0).unwrap();
+        let s = &mut state;
+        let p1 = add_proxy(s, "7890", Kind::Socks5, 7890, Auth::None);
+        let p2 = add_proxy(s, "16789", Kind::Http, 16789, Auth::None);
+        let (_, second) = apps(&dir);
+        let selection = s.select(std::slice::from_ref(&second)).unwrap().remove(0);
+        let key = selection.app.app_key.clone();
+        let r1 = create_rule(s, &selection.selection_id, &p1, Policy::Block);
+        let revision = s.config().revision;
+        let saved = s
+            .apply(
+                revision,
+                Change::AddEntry {
+                    app_key: key.clone(),
+                    proxy_id: p2.clone(),
+                    on_failure: Policy::Block,
+                },
+                None,
+            )
+            .unwrap();
+        let r2 = saved
+            .rules
+            .iter()
+            .find(|r| r.proxy_id == p2)
+            .unwrap()
+            .clone();
+        for id in [&r1.id, &r2.id] {
+            let revision = s.config().revision;
+            s.update_shortcuts(
+                revision,
+                ShortcutEdit::Pin {
+                    rule_id: id.clone(),
+                },
+            )
+            .unwrap();
+        }
+        let revision = s.config().revision;
+        s.update_shortcuts(
+            revision,
+            ShortcutEdit::Pin {
+                rule_id: r1.id.clone(),
+            },
+        )
+        .unwrap();
+        let snapshot = view(s);
+        let shortcuts = snapshot["shortcuts"].as_array().unwrap();
+        assert_eq!(shortcuts.len(), 2);
+        assert!(
+            shortcuts
+                .iter()
+                .any(|pin| pin["ruleId"] == r1.id.as_str() && pin["app"]["appKey"] == key.as_str())
+        );
+        assert!(shortcuts.iter().any(|pin| pin["ruleId"] == r2.id.as_str()));
+        let revision = s.config().revision;
+        s.update_shortcuts(revision, ShortcutEdit::Remove { key: r1.id.clone() })
+            .unwrap();
+        assert_eq!(view(s)["shortcuts"].as_array().unwrap().len(), 1);
+        assert_eq!(view(s)["shortcuts"][0]["ruleId"], r2.id);
+        drop(state);
+        let mut reopened = Session::open(&dir.0).unwrap();
+        assert_eq!(view(&reopened)["shortcuts"][0]["ruleId"], r2.id);
+        let revision = reopened.config().revision;
+        reopened
+            .update_shortcuts(
+                revision,
+                ShortcutEdit::Pin {
+                    rule_id: r1.id.clone(),
+                },
+            )
+            .unwrap();
+        assert_eq!(view(&reopened)["shortcuts"].as_array().unwrap().len(), 2);
+        let revision = reopened.config().revision;
+        reopened
+            .apply(revision, Change::DeleteRule { id: r2.id.clone() }, None)
+            .unwrap();
+        let shortcuts = view(&reopened)["shortcuts"].as_array().unwrap().clone();
+        assert_eq!(shortcuts.len(), 1);
+        assert_eq!(shortcuts[0]["ruleId"], r1.id);
+    }
+
+    #[test]
+    fn schema_two_without_selected_is_rejected_without_overwriting() {
+        let dir = Temp::new("corrupt-selection");
+        let mut state = Session::open(&dir.0).unwrap();
+        let s = &mut state;
+        let p1 = add_proxy(s, "Office", Kind::Http, 8080, Auth::None);
+        let (_, second) = apps(&dir);
+        let selection = s.select(&[second]).unwrap().remove(0);
+        create_rule(s, &selection.selection_id, &p1, Policy::Block);
+        let mut broken = serde_json::to_value(s.config()).unwrap();
+        broken["rules"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("selected");
+        let bytes = serde_json::to_vec_pretty(&broken).unwrap();
+        drop(state);
+        let path = dir.0.join("config.json");
+        fs::write(&path, &bytes).unwrap();
+        assert!(matches!(Store::open(&dir.0), Err(Problem::Corrupt)));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 }

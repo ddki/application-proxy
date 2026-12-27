@@ -13,6 +13,7 @@ fn main() {
         "scan_applications",
         "save_proxy",
         "save_rule",
+        "select_rule",
         "check_rule",
         "retry_cleanup",
         "retry_credentials",

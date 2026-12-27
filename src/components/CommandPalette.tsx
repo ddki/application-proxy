@@ -21,7 +21,7 @@ export function CommandPalette({ config, close, navigate, settings, add, update,
     if (label) names.set(app.appKey, label)
   }
   const servers = new Map(config.proxies.map(proxy => [proxy.id, proxy]))
-  const routes = new Map(config.rules.map(rule => [rule.app.appKey, servers.get(rule.proxyId)]))
+  const routes = new Map(config.rules.filter(rule => rule.selected).map(rule => [rule.app.appKey, servers.get(rule.proxyId)]))
   const actions = [
     ["快速启动", LayoutGrid, () => navigate("shortcuts")],
     ["应用规则", AppWindow, () => navigate("rules")],

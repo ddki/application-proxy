@@ -38,6 +38,14 @@ pub enum Change {
         proxy_id: String,
         on_failure: Policy,
     },
+    AddEntry {
+        app_key: String,
+        proxy_id: String,
+        on_failure: Policy,
+    },
+    SelectRule {
+        id: String,
+    },
     Enable {
         id: String,
         enabled: bool,
@@ -444,6 +452,9 @@ impl Session {
             .iter()
             .find(|r| r.id == id)
             .ok_or(Error::MissingRule)?;
+        if enabled && !rule.selected {
+            return Err(Error::NotCurrent.into());
+        }
         let mut ids: std::collections::HashSet<&str> = self
             .live
             .iter()
@@ -459,6 +470,17 @@ impl Session {
                 p.id == rule.proxy_id && p.auth != Auth::None && self.vault.get(p).is_none()
             }) {
                 return Err(Problem::CredentialRequired);
+            }
+            let app_key = rule.app.app_key.clone();
+            let same_app: Vec<String> = self
+                .config()
+                .rules
+                .iter()
+                .filter(|r| r.app.app_key == app_key && r.id != id)
+                .map(|r| r.id.clone())
+                .collect();
+            for other in same_app {
+                ids.remove(other.as_str());
             }
             ids.insert(id);
         } else {
@@ -601,6 +623,20 @@ impl Session {
         self.sequence += 1;
     }
 
+    fn ensure_activatable(config: &Config, vault: &Vault, rule: &Rule) -> Result<(), Problem> {
+        Selection::program(&rule.app)?;
+        let proxy = config
+            .proxies
+            .iter()
+            .find(|p| p.id == rule.proxy_id)
+            .ok_or(Error::MissingProxy)?;
+        proxy.validate()?;
+        if proxy.auth != Auth::None && vault.get(proxy).is_none() {
+            return Err(Problem::CredentialRequired);
+        }
+        Ok(())
+    }
+
     pub fn check_rule(&self, revision: u64, id: &str) -> Result<(), Problem> {
         if self.config().revision != revision {
             return Err(Problem::StaleRevision);
@@ -621,15 +657,40 @@ impl Session {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn launch_plan(
         &self,
         revision: u64,
         key: &str,
     ) -> Result<crate::launcher::Plan, Problem> {
+        self.launch_plan_for(revision, key, None)
+    }
+
+    pub(crate) fn launch_plan_for(
+        &self,
+        revision: u64,
+        key: &str,
+        rule_id: Option<&str>,
+    ) -> Result<crate::launcher::Plan, Problem> {
         if revision != self.config().revision {
             return Err(Problem::StaleRevision);
         }
-        let rule = self.config().rules.iter().find(|r| r.app.app_key == key);
+        let rule = match rule_id {
+            Some(id) => {
+                let rule = self
+                    .config()
+                    .rules
+                    .iter()
+                    .find(|r| r.id == id && r.app.app_key == key)
+                    .ok_or(Error::MissingRule)?;
+                Some(rule)
+            }
+            None => self
+                .config()
+                .rules
+                .iter()
+                .find(|r| r.app.app_key == key && r.selected),
+        };
         let app = rule
             .map(|r| &r.app)
             .or_else(|| {
@@ -684,9 +745,14 @@ impl Session {
                     let app = item.recheck().map_err(|_| Problem::MissingSelection {
                         selection_id: token,
                     })?;
+                    let rule_id = self
+                        .config()
+                        .selected_rule(&app.app_key)
+                        .map(|rule| rule.id.clone());
                     pins.push(Shortcut {
                         app,
                         label: item.label.clone(),
+                        rule_id,
                     });
                 }
             }
@@ -702,18 +768,22 @@ impl Session {
                     .selections
                     .get(&app.app_key)
                     .and_then(|s| s.label.clone());
-                pins.push(Shortcut { app, label });
+                pins.push(Shortcut {
+                    app,
+                    label,
+                    rule_id: Some(rule.id.clone()),
+                });
             }
             ShortcutEdit::Remove { key } => {
                 let index = pins
                     .iter()
-                    .position(|p| p.app.app_key == key)
+                    .position(|p| p.key() == key)
                     .ok_or(Problem::MissingShortcut)?;
                 pins.remove(index);
             }
         }
         let mut seen = std::collections::HashSet::new();
-        pins.retain(|p| seen.insert(p.app.app_key.clone()));
+        pins.retain(|p| seen.insert(p.key()));
         let mut next = self.config().clone();
         next.revision += 1;
         let staged = self
@@ -758,6 +828,7 @@ impl Session {
         &mut self,
         staged: crate::storage::Staged,
         update: Option<&vault::Update>,
+        active_ids: &[String],
     ) -> Result<(), Problem> {
         let previous = self
             .live
@@ -765,10 +836,10 @@ impl Session {
             .ok_or(Problem::ApplyFailed)?
             .confirmed
             .clone();
-        let enabled: std::collections::HashSet<_> =
-            previous.applied.rules.iter().map(|r| &r.id).collect();
+        let enabled: std::collections::HashSet<&str> =
+            active_ids.iter().map(String::as_str).collect();
         let mut applied = staged.config.clone();
-        applied.rules.retain(|r| enabled.contains(&r.id));
+        applied.rules.retain(|r| enabled.contains(r.id.as_str()));
         let referenced: std::collections::HashSet<_> =
             applied.rules.iter().map(|r| &r.proxy_id).collect();
         applied.proxies.retain(|p| referenced.contains(&p.id));
@@ -894,6 +965,9 @@ impl Session {
             .iter()
             .find(|r| r.id == id)
             .ok_or(Error::MissingRule)?;
+        if enabled && !rule.selected {
+            return Err(Error::NotCurrent.into());
+        }
         if self.loss.as_ref().is_some_and(|l| l.cleanup_pending) {
             return Err(Problem::ReleaseFailed);
         }
@@ -1033,6 +1107,8 @@ impl Session {
         next.revision += 1;
         let mut may_restore = false;
         let mut edited_proxy = None;
+        let mut promoted: Option<Rule> = None;
+        let mut removed_rule: Option<Rule> = None;
         match &change {
             Change::Enable { id, enabled } => return self.set_enabled(id, *enabled, approved),
             Change::Proxy {
@@ -1069,23 +1145,71 @@ impl Session {
                 on_failure,
             } => {
                 may_restore = *on_failure == Policy::Restore;
-                let existing = if let Some(id) = id {
-                    if selection_ids.len() > 1 {
-                        return Err(Problem::InvalidSelection);
-                    }
-                    Some(
-                        next.rules
-                            .iter_mut()
-                            .find(|r| &r.id == id)
-                            .ok_or(Error::MissingRule)?,
-                    )
-                } else {
-                    None
-                };
+                if id.is_some() && selection_ids.len() > 1 {
+                    return Err(Problem::InvalidSelection);
+                }
                 if selection_ids.is_empty() {
-                    let rule = existing.ok_or(Problem::InvalidSelection)?;
+                    let rule_id = id.as_ref().ok_or(Problem::InvalidSelection)?;
+                    let existing = next
+                        .rules
+                        .iter()
+                        .find(|r| &r.id == rule_id)
+                        .cloned()
+                        .ok_or(Error::MissingRule)?;
+                    if let Some(other) = next.rules.iter().find(|r| {
+                        r.id != *rule_id
+                            && r.app.app_key == existing.app.app_key
+                            && r.proxy_id == *proxy_id
+                    }) {
+                        return Err(Error::DuplicateProxy(other.id.clone()).into());
+                    }
+                    let rule = next
+                        .rules
+                        .iter_mut()
+                        .find(|r| &r.id == rule_id)
+                        .ok_or(Error::MissingRule)?;
                     rule.proxy_id = proxy_id.clone();
                     rule.on_failure = *on_failure;
+                } else if let Some(id) = id {
+                    let token = &selection_ids[0];
+                    let selected = self
+                        .selections
+                        .values()
+                        .find(|s| &s.selection_id == token)
+                        .ok_or(Problem::InvalidSelection)?;
+                    match Selection::program(&selected.app) {
+                        Ok(_) => {}
+                        #[cfg(windows)]
+                        Err(Problem::StoreProxyUnsupported) => {
+                            return Err(Problem::StoreProxyUnsupported);
+                        }
+                        Err(_) => {
+                            return Err(Problem::MissingSelection {
+                                selection_id: token.clone(),
+                            });
+                        }
+                    }
+                    let existing = next
+                        .rules
+                        .iter()
+                        .find(|r| &r.id == id)
+                        .cloned()
+                        .ok_or(Error::MissingRule)?;
+                    if let Some(other) = next.rules.iter().find(|r| {
+                        &r.id != id
+                            && r.app.app_key == existing.app.app_key
+                            && r.proxy_id == *proxy_id
+                    }) {
+                        return Err(Error::DuplicateProxy(other.id.clone()).into());
+                    }
+                    next.relocate_app(&existing.app.app_key, selected.app.clone())?;
+                    let target = next
+                        .rules
+                        .iter_mut()
+                        .find(|r| &r.id == id)
+                        .ok_or(Error::MissingRule)?;
+                    target.proxy_id = proxy_id.clone();
+                    target.on_failure = *on_failure;
                 } else {
                     let mut seen = std::collections::HashSet::new();
                     for token in selection_ids {
@@ -1111,23 +1235,62 @@ impl Session {
                         }
                         let app = selected.app.clone();
                         next.put_rule(Rule {
-                            id: id
-                                .clone()
-                                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                            id: uuid::Uuid::new_v4().to_string(),
                             app,
                             proxy_id: proxy_id.clone(),
                             on_failure: *on_failure,
+                            selected: false,
                         })?;
                     }
                 }
             }
+            Change::AddEntry {
+                app_key,
+                proxy_id,
+                on_failure,
+            } => {
+                let app = next
+                    .rules
+                    .iter()
+                    .find(|r| &r.app.app_key == app_key)
+                    .map(|r| r.app.clone())
+                    .ok_or(Problem::MissingApp)?;
+                match Selection::program(&app) {
+                    Ok(_) => {}
+                    #[cfg(windows)]
+                    Err(Problem::StoreProxyUnsupported) => {
+                        return Err(Problem::StoreProxyUnsupported);
+                    }
+                    Err(_) => return Err(Problem::MissingApp),
+                }
+                next.put_rule(Rule {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    app,
+                    proxy_id: proxy_id.clone(),
+                    on_failure: *on_failure,
+                    selected: false,
+                })?;
+            }
+            Change::SelectRule { id } => {
+                let current = next
+                    .rules
+                    .iter()
+                    .find(|r| &r.id == id)
+                    .ok_or(Error::MissingRule)?;
+                if current.selected {
+                    return Ok(self.config().clone());
+                }
+                next.select_rule(id)?;
+            }
             Change::DeleteProxy { id } => {
-                let affected: Vec<_> = next
+                let mut affected: Vec<_> = next
                     .rules
                     .iter()
                     .filter(|r| r.proxy_id == *id)
                     .map(|r| r.app.location.clone())
                     .collect();
+                affected.sort();
+                affected.dedup();
                 if !affected.is_empty() {
                     return Err(Problem::InUse { affected });
                 }
@@ -1135,7 +1298,18 @@ impl Session {
                 edited_proxy = Some(id.clone());
             }
             Change::DeleteRule { id } => {
+                let removed = next
+                    .rules
+                    .iter()
+                    .find(|r| &r.id == id)
+                    .cloned()
+                    .ok_or(Error::MissingRule)?;
+                let app_key = removed.app.app_key.clone();
                 next.remove_rule(id)?;
+                if removed.selected {
+                    promoted = next.selected_rule(&app_key).cloned();
+                }
+                removed_rule = Some(removed);
             }
         }
         if self.loss.as_ref().is_some_and(|l| l.cleanup_pending) {
@@ -1146,17 +1320,67 @@ impl Session {
             intent.action != vault::Action::Keep
                 || intent.remember != self.store.references.contains_key(*id)
         });
+        let previous_active: Vec<String> = self
+            .live
+            .iter()
+            .flat_map(|l| &l.confirmed.applied.rules)
+            .map(|r| r.id.clone())
+            .collect();
+        let mut active_after = previous_active.clone();
+        match &change {
+            Change::SelectRule { id } => {
+                let target = next
+                    .rules
+                    .iter()
+                    .find(|r| &r.id == id)
+                    .ok_or(Error::MissingRule)?;
+                let same_app: Vec<String> = self
+                    .config()
+                    .rules
+                    .iter()
+                    .filter(|r| {
+                        r.app.app_key == target.app.app_key && previous_active.contains(&r.id)
+                    })
+                    .map(|r| r.id.clone())
+                    .collect();
+                if same_app.iter().any(|active| active != id) {
+                    active_after.retain(|active| !same_app.contains(active));
+                    active_after.push(id.clone());
+                    Self::ensure_activatable(&next, &self.vault, target)?;
+                    may_restore |= target.on_failure == Policy::Restore;
+                }
+            }
+            Change::DeleteRule { id } => {
+                if let Some(removed) = &removed_rule
+                    && previous_active.contains(&removed.id)
+                {
+                    active_after.retain(|active| active != id);
+                    if removed.selected
+                        && let Some(next_rule) = &promoted
+                    {
+                        active_after.retain(|active| active != &next_rule.id);
+                        active_after.push(next_rule.id.clone());
+                        Self::ensure_activatable(&next, &self.vault, next_rule)?;
+                        may_restore |= next_rule.on_failure == Policy::Restore;
+                    }
+                }
+            }
+            _ => {}
+        }
         if let Some(id) = &edited_proxy {
             for r in self.config().rules.iter().filter(|r| &r.proxy_id == id) {
                 may_restore |= r.on_failure == Policy::Restore;
             }
         }
+        let active_changed = active_after.len() != previous_active.len()
+            || previous_active.iter().any(|id| !active_after.contains(id));
         let switch_active = active.is_some_and(|current| {
             current.rules.iter().any(|r| !next.rules.contains(r))
                 || current
                     .proxies
                     .iter()
                     .any(|p| !next.proxies.contains(p) || refresh == Some(&p.id))
+                || active_changed
         });
         let creating_blocked = matches!(
             change,
@@ -1172,17 +1396,13 @@ impl Session {
             } else {
                 Vec::new()
             };
-            let enabled: Vec<_> = self
-                .live
-                .iter()
-                .flat_map(|l| &l.confirmed.applied.rules)
-                .map(|r| r.id.as_str())
-                .collect();
+            let enabled: Vec<_> = previous_active.iter().map(String::as_str).collect();
+            let now: Vec<_> = active_after.iter().map(String::as_str).collect();
             let impact = Impact::with_refresh(
                 self.config(),
                 &next,
                 &enabled,
-                &enabled,
+                &now,
                 &processes,
                 refresh.map(String::as_str),
             );
@@ -1207,13 +1427,35 @@ impl Session {
         if let Some(change) = &update {
             change.update_refs(&mut refs);
         }
-        let result = self.store.stage(next, refs).and_then(|staged| {
-            if switch_active {
-                self.commit_active(staged, update.as_ref())
-            } else {
-                self.store.publish(staged)
-            }
+        let mut shortcuts = self.store.shortcuts.clone();
+        shortcuts.retain(|pin| match &pin.rule_id {
+            Some(id) => next.rules.iter().any(|rule| &rule.id == id),
+            None => true,
         });
+        for pin in &mut shortcuts {
+            if pin.rule_id.is_none()
+                && let Some(rule) = next.selected_rule(&pin.app.app_key)
+            {
+                pin.rule_id = Some(rule.id.clone());
+            }
+            if let Some(rule) = pin
+                .rule_id
+                .as_deref()
+                .and_then(|id| next.rules.iter().find(|rule| rule.id == id))
+            {
+                pin.app = rule.app.clone();
+            }
+        }
+        let result = self
+            .store
+            .stage_with_shortcuts(next, refs, shortcuts)
+            .and_then(|staged| {
+                if switch_active {
+                    self.commit_active(staged, update.as_ref(), &active_after)
+                } else {
+                    self.store.publish(staged)
+                }
+            });
         if let Some(update) = update {
             self.vault.finish(update, result.is_ok());
         }
@@ -1222,14 +1464,20 @@ impl Session {
         }
         result?;
         self.sequence += 1;
-        if let Change::DeleteRule { id } = &change {
-            self.failed_rules.remove(id);
-            if let Some(loss) = &mut self.loss {
-                loss.rule_ids.retain(|r| r != id);
-                if loss.rule_ids.is_empty() {
-                    self.loss = None;
+        match &change {
+            Change::DeleteRule { id } => {
+                self.failed_rules.remove(id);
+                if let Some(loss) = &mut self.loss {
+                    loss.rule_ids.retain(|r| r != id);
+                    if loss.rule_ids.is_empty() {
+                        self.loss = None;
+                    }
                 }
             }
+            Change::SelectRule { id } => {
+                self.failed_rules.remove(id);
+            }
+            _ => {}
         }
         // The in-memory application catalog reuses these tokens for later edits
         // and shortcut picks. Each use still revalidates the native file.

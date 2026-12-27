@@ -47,6 +47,7 @@ fn setup(policy: Policy) -> (Config, Process) {
             app,
             proxy_id: "p".into(),
             on_failure: policy,
+            selected: true,
         })
         .unwrap();
     (active, process)
