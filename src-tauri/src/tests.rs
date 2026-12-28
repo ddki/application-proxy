@@ -2274,7 +2274,7 @@ mod multi_proxy_tests {
     }
 
     fn apps(dir: &Temp) -> (PathBuf, PathBuf) {
-        let first = std::env::current_exe().unwrap();
+        let first = dunce::canonicalize(std::env::current_exe().unwrap()).unwrap();
         let second = dir.0.join("助手 B.exe");
         fs::write(&second, b"fixture").unwrap();
         #[cfg(unix)]
@@ -2282,7 +2282,7 @@ mod multi_proxy_tests {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&second, fs::Permissions::from_mode(0o700)).unwrap();
         }
-        (first, second)
+        (first, dunce::canonicalize(&second).unwrap())
     }
 
     fn add_proxy(s: &mut Session, name: &str, kind: Kind, port: u16, auth: Auth) -> String {

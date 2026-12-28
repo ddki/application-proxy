@@ -242,7 +242,7 @@ pub fn check_rule(state: State<'_, Desktop>, request: CheckRule) -> Result<(), P
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LaunchRequest {
     revision: u64,
     key: String,
@@ -814,5 +814,22 @@ pub(crate) fn set_desktop_option(
     {
         let _ = (app, key, enabled);
         Err("unsupported")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LaunchRequest;
+
+    #[test]
+    fn launch_request_accepts_the_frontend_rule_id_field() {
+        let request: LaunchRequest =
+            serde_json::from_str(r#"{"revision":3,"key":"App","ruleId":"r1"}"#).unwrap();
+        assert_eq!(request.revision, 3);
+        assert_eq!(request.key, "App");
+        assert_eq!(request.rule_id.as_deref(), Some("r1"));
+
+        let request: LaunchRequest = serde_json::from_str(r#"{"revision":3,"key":"App"}"#).unwrap();
+        assert_eq!(request.rule_id, None);
     }
 }
