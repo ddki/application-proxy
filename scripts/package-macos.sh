@@ -26,18 +26,33 @@ for tool in node shasum hdiutil codesign /usr/libexec/PlistBuddy; do
 done
 
 version=$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync("package.json","utf8")).version)')
-case "$(uname -m)" in
-    arm64) arch=arm64 ;;
-    x86_64) arch=x86_64 ;;
-    *) echo "unsupported macOS architecture: $(uname -m)" >&2; exit 1 ;;
-esac
+target=${MACOS_TARGET:-}
+if [ -n "$target" ]; then
+    case "$target" in
+        aarch64-apple-darwin) arch=arm64 ;;
+        x86_64-apple-darwin) arch=x86_64 ;;
+        *) echo "unsupported macOS target: $target" >&2; exit 1 ;;
+    esac
+    build_dir="${CARGO_TARGET_DIR:-target}/$target/release"
+else
+    case "$(uname -m)" in
+        arm64) arch=arm64 ;;
+        x86_64) arch=x86_64 ;;
+        *) echo "unsupported macOS architecture: $(uname -m)" >&2; exit 1 ;;
+    esac
+    build_dir="${CARGO_TARGET_DIR:-target}/release"
+fi
 package="$output/application-proxy_${version}_${arch}.dmg"
 digest="$package.sha256"
-built_binary="${CARGO_TARGET_DIR:-target}/release/application-proxy"
-bundle_dir="${CARGO_TARGET_DIR:-target}/release/bundle/dmg"
+built_binary="$build_dir/application-proxy"
+bundle_dir="$build_dir/bundle/dmg"
 
 if [ "$verify_only" -eq 0 ]; then
-    pnpm exec tauri build --ci --bundles dmg --no-sign --no-binary-patching
+    if [ -n "$target" ]; then
+        pnpm exec tauri build --ci --target "$target" --bundles dmg --no-sign --no-binary-patching
+    else
+        pnpm exec tauri build --ci --bundles dmg --no-sign --no-binary-patching
+    fi
     set -- "$bundle_dir"/*.dmg
     if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
         echo "expected exactly one built dmg under $bundle_dir" >&2

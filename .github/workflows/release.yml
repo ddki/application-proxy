@@ -73,7 +73,7 @@ jobs:
             target/linux/*.deb.sha256
 
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,7 +91,12 @@ jobs:
       # bundle-macos already verifies the dmg (digest, image, version, payload,
       # unsigned state). Re-running verify-only would mount the image a second
       # time on the same runner and risk a stale diskimages-helper mount.
+      - run: mise exec -- rustup target add aarch64-apple-darwin
+      # Build the Apple Silicon package on the available Intel runner to avoid
+      # the arm64 runner queue while keeping the published arm64 asset name.
       - run: mise run bundle-macos
+        env:
+          MACOS_TARGET: aarch64-apple-darwin
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-dmg
