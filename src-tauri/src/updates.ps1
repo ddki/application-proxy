@@ -6,16 +6,18 @@ $repo = 'ddki/application-proxy'
 function Get-ReleaseCandidate($release, [version]$current) {
     if ($release.draft -ne $false -or $release.prerelease -ne $false) { return }
     if ($release.tag_name -cnotmatch '^v(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})\z') { return }
-    $version = [version]$release.tag_name.Substring(1)
+    $versionText = $release.tag_name.Substring(1)
+    $version = [version]$versionText
     if ($version -le $current -or $version.Major -gt 255 -or $version.Minor -gt 255 -or $version.Build -gt 65535) { return }
-    $assets = @($release.assets | Where-Object { $_.name -ceq 'application-proxy.msi' })
+    $name = 'application-proxy_' + $versionText + '_x64.msi'
+    $assets = @($release.assets | Where-Object { $_.name -ceq $name })
     $asset = $assets[0]
-    $url = 'https://github.com/' + $repo + '/releases/download/' + $release.tag_name + '/application-proxy.msi'
+    $url = 'https://github.com/' + $repo + '/releases/download/' + $release.tag_name + '/' + $name
     if ($assets.Count -ne 1 -or $asset.state -ne 'uploaded' -or $asset.browser_download_url -cne $url -or
         $asset.digest -cnotmatch '^sha256:[a-f0-9]{64}\z' -or $asset.size -lt 1 -or $asset.size -gt 134217728) {
         throw 'Unexpected release asset'
     }
-    return @{Version=$version.ToString(); Url=$url; Hash=$asset.digest.Substring(7); Size=[long]$asset.size}
+    return @{Version=$versionText; Url=$url; Hash=$asset.digest.Substring(7); Size=[long]$asset.size}
 }
 
 function Get-LatestRelease {

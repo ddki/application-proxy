@@ -112,7 +112,7 @@ Application Proxy 的思路很简单：
 
 | 平台 | 架构 | 安装包 |
 | --- | --- | --- |
-| Windows | x64 | `application-proxy.msi`（便携版为 `application-proxy.exe`） |
+| Windows | x64 | `application-proxy_<版本>_x64.msi`（便携版为 `application-proxy_<版本>_x64.exe`） |
 | Linux | x64 | `application-proxy_<版本>_<架构>.deb` |
 | macOS | Apple Silicon / Intel | `application-proxy_<版本>_<架构>.dmg` |
 
@@ -259,7 +259,7 @@ Windows x64、Linux x64 与 macOS（Apple Silicon / Intel）桌面版会在启�
 - 有可用更新时，按钮变为下载图标，悬停可查看目标版本；可选择「稍后」继续使用当前版本。
 - **Windows x64**：选择「下载并安装」会重新检查版本，下载并验证 MSI，随后退出并启动 Windows Installer。需要密码的转发会停止，请先保存工作；安装完成后重新打开应用。便携版也会走 MSI 安装，原 EXE 不会被替换。
 - **Linux 与 macOS**：不提供自动安装。确认新版本后复制下载地址，在浏览器中下载对应平台的 `.deb` 或 `.dmg` 并手动安装。这些平台不会获取 root 权限或绕过 Gatekeeper。
-- 旧的、不含更新功能的版本需手动安装一次；浏览器预览不执行更新。
+- 旧的、不含更新功能的版本需手动安装一次；浏览器预览不执行更新。Windows 安装包文件名包含版本号，`v0.2.0` 及更早版本内置的更新检查使用旧资产名 `application-proxy.msi`，首次升级到新命名版本时请手动下载安装一次，之后可继续自动更新。
 
 **安全校验**：更新程序只接受固定仓库的发布资产，并核对 GitHub API 提供的 SHA-256、大小、标签格式、非预发布状态及版本递增；Windows 还会核对 MSI 的产品名、UpgradeCode 和版本号。校验失败时不会进入安装或提示，保持当前应用运行。更新依赖 GitHub 仓库权限与 HTTPS，**无法独立验证发布者身份**，请保护好拥有发布权限的账号和版本标签。
 
@@ -280,7 +280,7 @@ git push origin v0.2.0
 
 1. 工作流在 Windows、Linux、macOS 各自的 runner 上同步 Cargo、锁文件工作区版本和 `package.json`，使用官方源及项目固定工具版本。
 2. 执行静态检查、测试、未签名构建以及各自平台的验包。
-3. 产出：Windows 的 `application-proxy.exe`、`application-proxy.msi` 与 MSI 摘要；Linux 的 `.deb` 与摘要；macOS 的 `.dmg` 与摘要。
+3. 产出：Windows 的 `application-proxy_<版本>_x64.exe`、`application-proxy_<版本>_x64.msi` 与 MSI 摘要；Linux 的 `.deb` 与摘要；macOS 的 `.dmg` 与摘要。
 4. 任一平台构建或验包失败都不会发布。
 5. 全部成功后，由独立发布任务使用仓库的 `GITHUB_TOKEN` 通过 `gh release create` 将全部产物发布到同一个 Release，不需要额外的个人令牌。
 
@@ -372,7 +372,7 @@ mise run dev
 
 | 命令 | 用途 |
 | --- | --- |
-| `mise run bundle` | 在 Windows 生成未签名的 `target/windows/application-proxy.exe`、`application-proxy.msi` 与 `.sha256`（无需证书，当前仅含桌面配置功能） |
+| `mise run bundle` | 在 Windows 生成未签名的 `target/windows/application-proxy_<版本>_x64.exe`、`application-proxy_<版本>_x64.msi` 与 `.sha256`（无需证书，当前仅含桌面配置功能） |
 | `mise run bundle-linux` | 在 Linux 生成未签名的 `target/linux/application-proxy_<版本>_<架构>.deb` 与 `.sha256`，核对包内容与内置程序 |
 | `mise run verify-package` | 独立核对 Windows 安装包摘要、版本、内嵌程序与未签名状态，不重新构建或安装 |
 | `mise run verify-package-linux` | 独立核对 Linux deb 摘要、版本、依赖、内容与内置程序摘要，不重新构建 |

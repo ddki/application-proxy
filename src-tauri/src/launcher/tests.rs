@@ -181,6 +181,49 @@ fn proxy_environment_is_child_only_and_failure_policy_is_explicit() {
     assert_eq!(direct.command.get_args().count(), 0);
 }
 
+#[test]
+fn chromium_runtime_app_receives_proxy_flag_and_environment() {
+    let tmp = Temp::new("chromium-flag");
+    let path = tmp.0.join("Notes.exe");
+    fs::copy(std::env::current_exe().unwrap(), &path).unwrap();
+    fs::write(tmp.0.join("icudtl.dat"), b"fixture").unwrap();
+    fs::write(tmp.0.join("resources.pak"), b"fixture").unwrap();
+    let app = Selection::new(&path).unwrap().app;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let p = proxy(Kind::Http, listener.local_addr().unwrap().port());
+    let launch = Plan::new(&app, Some(&p), false, &Vault::default())
+        .unwrap()
+        .prepare(&tmp.0)
+        .unwrap();
+    assert_eq!(launch.mode, LaunchMode::Flag);
+    let args = launch
+        .command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    assert!(
+        args.iter()
+            .any(|arg| arg == &format!("--proxy-server=http://127.0.0.1:{}", p.port))
+    );
+    assert!(args.iter().any(|arg| arg == "--disable-quic"));
+    assert!(launch.command.get_envs().any(|(key, value)| {
+        key.eq_ignore_ascii_case("HTTPS_PROXY")
+            && value.unwrap() == std::ffi::OsStr::new(&endpoint(&p, true))
+    }));
+    assert!(launch.command.get_envs().any(|(key, value)| {
+        key == "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
+            && value.unwrap()
+                == std::ffi::OsStr::new(&format!(
+                    "--proxy-server=http://127.0.0.1:{} --disable-quic",
+                    p.port
+                ))
+    }));
+    assert!(launch.command.get_envs().any(|(key, value)| {
+        key == "NODE_USE_ENV_PROXY" && value.unwrap() == std::ffi::OsStr::new("1")
+    }));
+    drop(listener);
+}
+
 #[cfg(windows)]
 mod nightly {
     use super::*;

@@ -155,6 +155,7 @@ try { Invoke-DesktopUpdate } catch { exit 1 }
 #[cfg_attr(windows, allow(dead_code))]
 fn asset_name(version: &str) -> Option<String> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => Some(format!("application-proxy_{version}_x64.msi")),
         ("linux", "x86_64") => Some(format!("application-proxy_{version}_amd64.deb")),
         ("macos", "aarch64") => Some(format!("application-proxy_{version}_arm64.dmg")),
         ("macos", "x86_64") => Some(format!("application-proxy_{version}_x86_64.dmg")),

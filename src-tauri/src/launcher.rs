@@ -51,6 +51,7 @@ pub enum LaunchMode {
     Direct,
     Firefox,
     Chromium,
+    Flag,
     Environment,
     Restored,
 }
@@ -181,12 +182,14 @@ impl Plan {
         #[cfg(not(any(windows, target_os = "linux")))]
         let route = p;
         if !firefox && !chromium {
-            let mut launch = plain(LaunchMode::Environment);
+            let chromium_flags = chromium_runtime(path);
+            let mut launch = plain(if chromium_flags {
+                LaunchMode::Flag
+            } else {
+                LaunchMode::Environment
+            });
             let url = endpoint(route, true);
-            #[cfg(any(windows, target_os = "linux"))]
-            {
-                launch.bridge = bridge;
-            }
+            let proxy_flag = endpoint(route, false);
             for key in [
                 "http_proxy",
                 "https_proxy",
@@ -197,7 +200,25 @@ impl Plan {
             ] {
                 launch.command.env(key, &url);
             }
-            launch.command.env_remove("no_proxy").env_remove("NO_PROXY");
+            launch
+                .command
+                .env(
+                    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                    format!("--proxy-server={proxy_flag} --disable-quic"),
+                )
+                .env_remove("no_proxy")
+                .env_remove("NO_PROXY");
+            if chromium_flags {
+                launch
+                    .command
+                    .env("NODE_USE_ENV_PROXY", "1")
+                    .arg(format!("--proxy-server={proxy_flag}"))
+                    .arg("--disable-quic");
+            }
+            #[cfg(any(windows, target_os = "linux"))]
+            {
+                launch.bridge = bridge;
+            }
             return Ok(launch);
         }
         let (profile, lock) = profile(data, &self.app, p)?;
@@ -250,6 +271,32 @@ fn program(path: &Path) -> Command {
         command.current_dir(dir);
     }
     command
+}
+
+// Electron and Chromium-based shells ignore proxy environment variables on
+// Windows; pass the proxy switch only when the executable directory carries
+// Chromium runtime files so unrelated programs never receive unknown flags.
+fn chromium_runtime(path: &Path) -> bool {
+    let Some(dir) = path.parent() else {
+        return false;
+    };
+    let has = |name: &str| dir.join(name).is_file();
+    if has("resources/app.asar")
+        || has("resources/app.asar.unpacked")
+        || has("resources/app/package.json")
+    {
+        return true;
+    }
+    [
+        "icudtl.dat",
+        "resources.pak",
+        "chrome_100_percent.pak",
+        "v8_context_snapshot.bin",
+    ]
+    .iter()
+    .filter(|name| has(name))
+    .count()
+        >= 2
 }
 
 fn endpoint(p: &Proxy, remote_dns: bool) -> String {

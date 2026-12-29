@@ -9,12 +9,13 @@ function Assert-Rejected([scriptblock]$action) {
     try { & $action } catch { return }
     throw 'Accepted invalid input'
 }
-$file = (Resolve-Path -LiteralPath target/windows/application-proxy.msi).Path
 $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+$name = "application-proxy_${version}_x64.msi"
+$file = (Resolve-Path -LiteralPath "target/windows/$name").Path
 $hash = (Get-Content -LiteralPath "$file.sha256" -Raw).Trim().ToLowerInvariant()
 $asset = @{
-    name='application-proxy.msi'; state='uploaded'; digest=('sha256:'+$hash); size=(Get-Item -LiteralPath $file).Length
-    browser_download_url="https://github.com/ddki/application-proxy/releases/download/v$version/application-proxy.msi"
+    name=$name; state='uploaded'; digest=('sha256:'+$hash); size=(Get-Item -LiteralPath $file).Length
+    browser_download_url="https://github.com/ddki/application-proxy/releases/download/v$version/$name"
 }
 $release = @{tag_name="v$version";draft=$false;prerelease=$false;assets=@($asset)}
 $next = Get-ReleaseCandidate $release '0.0.0'
@@ -29,6 +30,9 @@ $release.draft=$false
 $release.assets=@($asset,$asset)
 Assert-Rejected { Get-ReleaseCandidate $release '0.0.0' }
 $release.assets=@($asset)
+$asset.name='application-proxy.msi'
+Assert-Rejected { Get-ReleaseCandidate $release '0.0.0' }
+$asset.name=$name
 $asset.browser_download_url='https://example.invalid/substitute.msi'
 Assert-Rejected { Get-ReleaseCandidate $release '0.0.0' }
 $asset.browser_download_url=$next.Url

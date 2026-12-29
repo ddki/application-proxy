@@ -6,7 +6,8 @@ $scriptPath = Join-Path $PWD 'scripts\package-windows.ps1'
 
 $copy = [IO.Directory]::CreateTempSubdirectory('application-proxy-tamper-').FullName
 try {
-    $name = 'application-proxy.msi'
+    $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+    $name = "application-proxy_${version}_x64.msi"
     $msi = Join-Path $copy $name
     Copy-Item -LiteralPath "target\windows\$name", "target\windows\$name.sha256" -Destination $copy
     [IO.File]::AppendAllText($msi, 'changed')

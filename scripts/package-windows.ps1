@@ -18,8 +18,9 @@ $metadata = cargo metadata --locked --format-version 1 --no-deps | ConvertFrom-J
 if ($LASTEXITCODE -ne 0) { throw 'Cargo metadata unavailable' }
 $version = ($metadata.packages | Where-Object name -eq 'application-proxy').version
 $output = $PackageDirectory
-$original = Join-Path $output 'application-proxy.exe'
-$msi = Join-Path $output 'application-proxy.msi'
+$baseName = "application-proxy_${version}_x64"
+$original = Join-Path $output "$baseName.exe"
+$msi = Join-Path $output "$baseName.msi"
 $digest = "$msi.sha256"
 
 function New-DesktopBundle {
@@ -84,6 +85,7 @@ function Test-DesktopBundle {
     if (!$VerifyOnly) { Set-Content -LiteralPath $digest -Value $packageHash -Encoding ascii }
     Write-Output "Windows desktop $version (unsigned), EXE SHA256 $hash"
     Write-Output "MSI SHA256 $packageHash"
+    Write-Output "Artifacts $baseName.exe, $baseName.msi"
 }
 
 $stage = [IO.Directory]::CreateTempSubdirectory('application-proxy-msi-').FullName

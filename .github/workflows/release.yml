@@ -37,9 +37,9 @@ jobs:
           name: windows-x64
           if-no-files-found: error
           path: |
-            target/windows/application-proxy.exe
-            target/windows/application-proxy.msi
-            target/windows/application-proxy.msi.sha256
+            target/windows/application-proxy_*.exe
+            target/windows/application-proxy_*.msi
+            target/windows/application-proxy_*.msi.sha256
 
   build-linux:
     runs-on: ubuntu-latest
@@ -127,6 +127,7 @@ jobs:
           set -euo pipefail
           cd packages
           test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq '.sha')" = "$GITHUB_SHA"
+          version="${TAG#v}"
           # Every digest must match its asset and every platform must contribute one package.
           for digest in *.sha256; do
             asset="${digest%.sha256}"
@@ -135,10 +136,11 @@ jobs:
             actual=$(sha256sum "$asset" | cut -d' ' -f1)
             test "$expected" = "$actual"
           done
-          test -f application-proxy.exe
-          test -f application-proxy.msi
+          test -f "application-proxy_${version}_x64.exe"
+          test -f "application-proxy_${version}_x64.msi"
+          test -f "application-proxy_${version}_x64.msi.sha256"
           test "$(find . -maxdepth 1 -name '*.deb' | wc -l)" -eq 1
           test "$(find . -maxdepth 1 -name '*.dmg' | wc -l)" -eq 1
           gh release create "$TAG" --verify-tag --generate-notes --title "Application Proxy $TAG" \
-            application-proxy.exe application-proxy.msi application-proxy.msi.sha256 \
+            "application-proxy_${version}_x64.exe" "application-proxy_${version}_x64.msi" "application-proxy_${version}_x64.msi.sha256" \
             *.deb *.deb.sha256 *.dmg *.dmg.sha256
